@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self' https://*.supabase.co; object-src 'none'; base-uri 'none'; form-action 'none'">
+    <title>TVTT Control Room</title>
+    <link rel="stylesheet" href="./styles.css">
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="topbar">
+      <div class="brand"><span class="monogram" aria-hidden="true">TVTT</span><strong>Control Room</strong></div>
+      <div id="account" class="account" hidden>
+        <span id="account-email"></span>
+        <button id="sign-out" type="button">Sign out</button>
+      </div>
+    </header>
+
+    <main id="main" tabindex="-1">
+      <section id="gate" class="gate" aria-labelledby="gate-title">
+        <h1 id="gate-title">Administrator sign-in</h1>
+        <p id="auth-status" role="status" aria-live="polite">Connecting to TVTT Core…</p>
+        <form id="sign-in" hidden>
+          <label for="email">Email</label>
+          <input id="email" name="email" type="email" autocomplete="username" required>
+          <label for="password">Password</label>
+          <input id="password" name="password" type="password" autocomplete="current-password" required>
+          <button class="primary" type="submit">Sign in</button>
+        </form>
+        <button id="retry-auth" type="button" hidden>Retry connection</button>
+      </section>
+
+      <div id="workspace" class="workspace" hidden>
+        <aside class="sidebar">
+          <label for="client">Client</label>
+          <select id="client"><option value="">All clients</option></select>
+          <nav id="navigation" aria-label="Control Room">
+            <button type="button" data-screen="dashboard">Dashboard</button>
+            <button type="button" data-screen="events">Events</button>
+            <button type="button" data-screen="publishing">Publishing</button>
+            <button type="button" data-screen="media">Media</button>
+            <span class="nav-label">Shared registries</span>
+            <button type="button" data-screen="artists">Artists</button>
+            <button type="button" data-screen="venues">Venues</button>
+            <button type="button" data-screen="promoters">Promoters</button>
+            <span class="nav-label">Operations</span>
+            <button type="button" data-screen="tours">Tours</button>
+            <button type="button" data-screen="tasks">Tasks</button>
+          </nav>
+        </aside>
+
+        <section class="stage" aria-labelledby="screen-title">
+          <header class="stage-header">
+            <div><h1 id="screen-title" tabindex="-1">Dashboard</h1><p id="screen-description"></p></div>
+            <div class="actions"><span class="badge">Read-only</span><button id="refresh" type="button">Refresh</button></div>
+          </header>
+          <p id="workspace-status" role="status" aria-live="polite" hidden></p>
+          <div id="controls" class="controls" hidden>
+            <label>Search <input id="search" type="search" placeholder="Search records"></label>
+            <label id="filter-label">Status <select id="filter"></select></label>
+            <label id="sort-label">Sort <select id="sort"></select></label>
+            <label id="past-label" class="checkbox"><input id="include-past" type="checkbox"> Include past events</label>
+          </div>
+          <div id="results"></div>
+        </section>
+      </div>
+    </main>
+
+    <dialog id="inspector" aria-labelledby="inspector-title">
+      <header>
+        <div><h2 id="inspector-title"></h2><p id="inspector-subtitle"></p></div>
+        <form method="dialog"><button type="submit" autofocus>Close</button></form>
+      </header>
+      <div id="inspector-content"></div>
+    </dialog>
+    <script defer src="./vendor/supabase.js"></script>
+    <script type="module" src="./app.mjs"></script>
+    <noscript><p class="gate">TVTT Control Room requires JavaScript.</p></noscript>
+  </body>
+</html>
