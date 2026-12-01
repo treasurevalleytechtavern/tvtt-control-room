@@ -216,6 +216,7 @@ function authScreen(message, { form = false, retry = false, error = false, accou
   $('workspace').hidden = true;
   $('gate').hidden = false;
   $('account').hidden = !account;
+  $('user-login').hidden = Boolean(state.user);
   $('sign-in').hidden = !form;
   $('retry-auth').hidden = !retry;
   $('auth-status').textContent = message;

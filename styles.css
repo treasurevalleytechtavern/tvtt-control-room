@@ -24,10 +24,12 @@
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-body { margin: 0; min-height: 100vh; background: var(--page); color: var(--text); }
+html { scroll-padding-bottom: 4rem; }
+body { display: flex; flex-direction: column; margin: 0; min-height: 100vh; background: var(--page); color: var(--text); }
 #main {
-  display: flow-root;
-  min-height: calc(100vh - 4.5rem);
+  display: flex;
+  flex: 1;
+  flex-direction: column;
   background:
     radial-gradient(ellipse at 14% 0, #63e0e51f, transparent 36rem),
     radial-gradient(ellipse at 92% 20%, #b98cff1a, transparent 32rem),
@@ -106,7 +108,7 @@ a { color: var(--cyan); }
 .account-organization[aria-current="true"] { box-shadow: inset 2px 0 var(--cyan); background: var(--active); }
 .account-org-meta { display: block; color: var(--muted); font-size: .8125rem; }
 #sign-out { white-space: nowrap; }
-.workspace { display: grid; grid-template-columns: 12rem minmax(0, 1fr); min-height: calc(100vh - 4.5rem); }
+.workspace { display: grid; flex: 1; grid-template-columns: 12rem minmax(0, 1fr); }
 .sidebar { background: #070b0df2; border-right: 1px solid var(--line); padding: 1rem .75rem; }
 .sidebar label, .nav-label { display: block; color: var(--muted); font-size: .875rem; margin: 0 0 .25rem .3rem; }
 .sidebar select { width: 100%; }
@@ -155,6 +157,13 @@ td:first-child { min-width: 9rem; }
 .gate-card, .script-notice { border: 1px solid var(--active-line); border-radius: var(--radius); padding: clamp(1rem, 3vw, 1.75rem); background: #070707ed; box-shadow: 0 0 32px #63e0e514; }
 .gate-card h2 { font: 400 2rem/1 var(--display-font); }
 .script-notice { width: min(26rem, calc(100% - 2rem)); margin: 1rem auto; }
+.site-footer {
+  position: sticky; bottom: 0; z-index: 4;
+  display: flex; flex-wrap: wrap; justify-content: space-between; gap: .2rem 1rem;
+  padding: .55rem clamp(.75rem, 2.5vw, 2rem);
+  border-top: 1px solid var(--line); background: var(--panel); color: var(--muted); font-size: .875rem;
+}
+.site-footer strong { color: var(--text); }
 .gate form { display: grid; gap: .4rem; margin-top: 1rem; }
 .gate form label { margin-top: .4rem; }
 .gate button { margin-top: .6rem; justify-self: start; }

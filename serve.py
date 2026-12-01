@@ -89,6 +89,17 @@ def build_static():
         destination = output / path
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_bytes((ROOT / path).read_bytes())
+    index_path = output / "index.html"
+    index = index_path.read_text(encoding="utf-8")
+    # Pages caches each URL independently. Give updated entry points new URLs.
+    for filename in ("styles.css", "app.mjs"):
+        asset = output / filename
+        contents = asset.read_bytes()
+        version = hashlib.sha256(contents).hexdigest()[:12]
+        versioned_name = f"{asset.stem}.{version}{asset.suffix}"
+        (output / versioned_name).write_bytes(contents)
+        index = index.replace(f'"./{filename}"', f'"./{versioned_name}"')
+    index_path.write_text(index, encoding="utf-8")
     (output / CONFIG_PATH.lstrip("/")).write_text(json.dumps(config) + "\n", encoding="utf-8")
     print("Built the static site in dist/.")
 
