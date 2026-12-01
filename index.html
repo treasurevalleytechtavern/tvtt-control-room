@@ -79,16 +79,6 @@
         <p id="client-role" class="badge"></p>
         <p id="client-status" class="error" role="status" hidden></p>
         <p id="client-edit-status" class="save-status" role="status"></p>
-        <section id="client-events" aria-labelledby="client-events-title">
-          <h2 id="client-events-title">Recent events</h2>
-          <p id="client-events-status" class="count" role="status"></p>
-          <div id="client-event-list"></div>
-        </section>
-        <section id="client-editor-work" aria-labelledby="client-editor-work-title" hidden>
-          <h2 id="client-editor-work-title">Upcoming review tasks</h2>
-          <p id="client-editor-work-status" class="count" role="status"></p>
-          <div id="client-editor-checklist"></div>
-        </section>
         <form id="contributor-draft" hidden>
           <h2 id="client-draft-title">Submit an event draft</h2>
           <fieldset class="event-fields">
@@ -106,6 +96,17 @@
           <button id="cancel-client-edit" type="button" hidden>Cancel</button>
           <p id="contributor-draft-status" class="save-status" role="status"></p>
         </form>
+        <section id="client-events" aria-labelledby="client-events-title">
+          <h2 id="client-events-title">Recent events</h2>
+          <p id="client-events-status" class="count" role="status"></p>
+          <div id="client-event-list"></div>
+          <button id="load-more-client-events" type="button" hidden>Load more events</button>
+        </section>
+        <section id="client-editor-work" aria-labelledby="client-editor-work-title" hidden>
+          <h2 id="client-editor-work-title">Upcoming review tasks</h2>
+          <p id="client-editor-work-status" class="count" role="status"></p>
+          <div id="client-editor-checklist"></div>
+        </section>
       </section>
 
       <div id="workspace" class="workspace" hidden>
@@ -145,6 +146,7 @@
             <label id="filter-label">Status <select id="filter"></select></label>
             <label id="sort-label">Sort <select id="sort"></select></label>
             <label id="past-label" class="checkbox"><input id="include-past" type="checkbox"> Include past events</label>
+            <label id="past-items-label" class="checkbox" hidden><input id="include-past-items" type="checkbox"> Include past items</label>
           </div>
           <div id="results"></div>
           <div id="records" hidden></div>
