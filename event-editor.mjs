@@ -1,7 +1,7 @@
 import { loadEventEditor, saveEventWorkspace, saveBasicEvent, eventUploadExtensions, finishEventUpload } from './core.mjs';
 import { associatedArtists, associatedVenues, eligibleTours, suggestedWebsites, eventSlug, hasRelatedChanges,
   newEventDraft, rowKeys, sameEventSnapshot, serializeEventDraft, validateEventDraft } from './event-draft.mjs';
-import { httpUrl, label } from './domain.mjs';
+import { httpUrl, indexArtistGenres, label, lineupGenreIds } from './domain.mjs';
 import { recordTypes } from './record-fields.mjs';
 
 const chars = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -87,6 +87,7 @@ export function createEventEditor(dialog, { getClient, getScope, getSetupProject
       const loaded = await loadEventEditor(client, id, work.controller.signal);
       if (!isCurrent(work)) return;
       Object.assign(work, loaded);
+      work.artistGenresByArtist = indexArtistGenres(loaded.directory.artist_genres);
       work.draft = newEventDraft(loaded.snapshot, getScope());
       if (action === 'tours') work.expanded.add('connections');
       if (!loaded.atomicSave) work.draft.matchWebsites = false;
@@ -304,6 +305,9 @@ export function createEventEditor(dialog, { getClient, getScope, getSetupProject
       }).join('');
 
     const tours = eligibleTours(directory, draft);
+    const directGenres = new Set(draft.genres.map(row => row.genre_id));
+    const lineupGenres = [...lineupGenreIds(draft.lineup, work.artistGenresByArtist)]
+      .filter(id => !directGenres.has(id)).map(id => displayName('genres', id)).sort((a, b) => a.localeCompare(b));
     const connections = grid(
       addPicker('tours', 'Add tour', 'tours', {
         candidates: tours, emptyLabel: tours.length ? 'All matching tours added' : 'No tours match this event',
@@ -312,7 +316,8 @@ export function createEventEditor(dialog, { getClient, getScope, getSetupProject
     )
       + draft.tours.map(row => item('tours', row, displayName('tours', row.tour_id),
         grid(field('tours', row, 'is_primary', 'Primary tour', { type: 'checkbox' })))).join('')
-      + draft.genres.map(row => item('genres', row, displayName('genres', row.genre_id), '')).join('');
+      + draft.genres.map(row => item('genres', row, displayName('genres', row.genre_id), '')).join('')
+      + (lineupGenres.length ? `<div><h3>Genres from lineup</h3><p>${lineupGenres.map(esc).join(' · ')}</p></div>` : '');
     const publishing = grid(event('announcement_at', 'Event announcement', { type: 'datetime-local' }),
       snapshot ? event('publication_status', 'Overall website approval', { choices: choice('events', 'publication_status') })
         : '<p class="count">New events start private. Website destinations start as drafts.</p>',
@@ -354,7 +359,7 @@ export function createEventEditor(dialog, { getClient, getScope, getSetupProject
       details: e.event_date || 'Date to be set', lineup: plural(draft.lineup.length, 'artist'),
       tickets: plural(draft.tickets.length, 'ticket link'), promoters: plural(draft.promoters.length, 'promoter'),
       descriptions: e.description || e.short_description ? 'Description added' : '', media: plural(draft.media.length, 'asset'),
-      connections: `${plural(draft.tours.length, 'tour')} · ${plural(draft.genres.length, 'genre')}`,
+      connections: `${plural(draft.tours.length, 'tour')} · ${plural(directGenres.size + lineupGenres.length, 'genre')}`,
       publishing: plural(draft.publications.length, 'destination'),
       research: `${plural(draft.research.length, 'verification')} · ${plural(draft.notes.length, 'note')}`,
     };

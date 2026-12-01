@@ -1,6 +1,6 @@
 import { connect, isAdministrator, readWorkspace, readAccountMemberships, saveTicketLink, attachEventAsset,
   supportsRelationshipDetach, detachRecordRelationship, relationshipKeys, registerPrivateAsset, assetStoragePreview } from './core.mjs';
-import { buildWorkspace, inClientScope, dashboard, isHistoricalRecord, label, clock, httpUrl, assetImageCandidates, assetLinkUrl, byDate } from './domain.mjs';
+import { buildWorkspace, inClientScope, dashboard, isHistoricalRecord, eventGenreIds, label, clock, httpUrl, assetImageCandidates, assetLinkUrl, byDate } from './domain.mjs';
 import { createRecordsWorkspace } from './records.mjs';
 import { createEventEditor } from './event-editor.mjs';
 import { recordTypes } from './record-fields.mjs';
@@ -435,6 +435,8 @@ async function submitContributorDraft(event) {
 }
 
 function clearWorkspace() {
+  $('artist-events').close();
+  $('artist-events-content').replaceChildren();
   for (const close of relatedRecordEditors.values()) close(true);
   unifiedEditor.reset();
   state.request?.abort();
@@ -938,6 +940,8 @@ async function refreshData() {
 
 const named = (row, field = 'name') => row[field] || '';
 const field = (title, render) => ({ title, render });
+const eventGenreNames = (scope, id) => eventGenreIds(scope, id)
+  .map(genreId => scope.genreById.get(genreId)?.name).filter(Boolean).sort((a, b) => a.localeCompare(b));
 
 function eventsTable(scope) {
   return [
@@ -1008,8 +1012,10 @@ function recordList(scope) {
   switch (state.screen) {
     case 'events': return {
       rows: scope.events,
-      columns: eventsTable(scope), date: row => row.event_date, status: row => row.status,
+      columns: [...eventsTable(scope), field('Genres', row => text(eventGenreNames(scope, row.id).join(' · ')))],
+      date: row => row.event_date, status: row => row.status,
       search: row => join(row.name, row.event_date, venueLabel(scope.venueById.get(row.venue_id)),
+        ...eventGenreNames(scope, row.id),
         ...(scope.lineupByEvent.get(row.id) || []).map(link => scope.artistById.get(link.artist_id)?.name),
         ...(scope.toursByEvent.get(row.id) || []).map(link => scope.tourById.get(link.tour_id)?.name)),
     };
@@ -1062,6 +1068,11 @@ function recordList(scope) {
         columns: [
           field('Name', row => manageButton(state.screen, row, row.name)), field('Location', row => text(join(row.city, row.region))),
           field('Type', row => escape(label(type(row)))), field('Status', row => badge(status(row))),
+          ...(state.screen === 'artists' ? [field('Events', row => {
+            const count = scope.appearancesByArtist.get(row.id)?.length || 0;
+            return count ? `<button type="button" class="record-link" data-artist-events="${escape(row.id)}"
+              aria-label="View events for ${escape(row.name)}">${count} ${count === 1 ? 'event' : 'events'}</button>` : '—';
+          })] : []),
           field('Links', row => [link(row.website_url, 'Website'), link(row.instagram_url, 'Instagram'),
             link(row.facebook_url, 'Facebook'), link(row.tiktok_url, 'TikTok'), link(row.spotify_url, 'Spotify')].filter(Boolean).join(' · ') || '—'),
         ],
@@ -1230,6 +1241,26 @@ function switchEventSection(section, focus = false) {
   if (section === 'media') void loadAssetThumbnails(panel);
 }
 
+function openArtistEvents(id) {
+  if (!state.platformAdmin || !state.data?.artistById.has(id)) return;
+  const data = state.data;
+  const artist = data.artistById.get(id);
+  const now = new Date();
+  const rows = (data.appearancesByArtist.get(id) ?? []).flatMap(appearance => {
+    const event = data.eventById.get(appearance.event_id);
+    return event ? [{ event, appearance, past: isHistoricalRecord('events', event, data, now) }] : [];
+  }).sort((a, b) => Number(a.past) - Number(b.past) || (a.past
+    ? byDate(b.event.event_date, a.event.event_date) : byDate(a.event.event_date, b.event.event_date)));
+  $('artist-events-title').textContent = `Events for ${artist.name}`;
+  $('artist-events-content').innerHTML = rows.length ? `<div class="table-wrap" tabindex="0">
+    <table aria-labelledby="artist-events-title"><thead><tr><th scope="col">Event</th><th scope="col">Date</th>
+    <th scope="col">Booking</th><th scope="col">Artist appearance</th></tr></thead>
+    <tbody>${rows.map(({ event, appearance }) => `<tr><td>${eventButton(event)}</td><td>${text(event.event_date)}</td>
+      <td>${badge(event.status)}</td><td>${badge(appearance.appearance_status)}</td></tr>`).join('')}</tbody></table></div>`
+    : '<p>No linked events found.</p>';
+  $('artist-events').showModal();
+}
+
 function openEvent(id, message = '', section = state.inspectedEvent === id ? state.eventSection : 'overview') {
   const data = state.data;
   const event = data?.eventById.get(id);
@@ -1275,6 +1306,9 @@ function openEvent(id, message = '', section = state.inspectedEvent === id ? sta
     const name = data.genreById.get(row.genre_id)?.name || 'genre';
     return escape(name) + eventDetachButton('event_genres', row.genre_id, name);
   });
+  const directGenreIds = new Set((data.genresByEvent.get(id) ?? []).map(row => row.genre_id));
+  const inheritedGenres = eventGenreIds(data, id).filter(genreId => !directGenreIds.has(genreId))
+    .map(genreId => data.genreById.get(genreId)?.name).filter(Boolean).sort((a, b) => a.localeCompare(b));
   const promoters = (data.promotersByEvent.get(id) || []).map(row => {
     const name = data.promoterById.get(row.promoter_id)?.name || 'promoter';
     return escape(join(name, label(row.role))) + eventDetachButton('event_promoters', row.promoter_id, name);
@@ -1297,7 +1331,8 @@ function openEvent(id, message = '', section = state.inspectedEvent === id ? sta
   ])}${httpUrl(event.info_url) ? `<p>${link(event.info_url, 'Event information')}</p>` : ''}</section>`;
   const lineupPanel = detailList('Lineup', lineup,
     `<div class="detail-actions">${eventEditButton('event_artists', 'Add artist to lineup')}</div>`, true)
-    + detailList('Genres', genres, `<div class="detail-actions">${eventEditButton('event_genres', 'Add genre')}</div>`, true)
+    + detailList('Event-specific genres', genres, `<div class="detail-actions">${eventEditButton('event_genres', 'Add genre')}</div>`, true)
+    + (inheritedGenres.length ? detailList('Genres from lineup', inheritedGenres.map(escape)) : '')
     + detailList('Promoters', promoters, `<div class="detail-actions">${eventEditButton('event_promoters', 'Add promoter')}</div>`, true)
     + detailList('Tours', tours, `<div class="detail-actions">${eventEditButton('event_tours', 'Add tour')}</div>`, true);
   const ticketPanel = detailList('Tickets', tickets, state.platformAdmin
@@ -2066,6 +2101,7 @@ $('results').addEventListener('click', event => {
   const button = event.target.closest('button');
   if (!button) return;
   if (button.dataset.event) openEvent(button.dataset.event);
+  if (button.dataset.artistEvents) openArtistEvents(button.dataset.artistEvents);
   if (button.dataset.manage) openManagement(button.dataset.manage, button.dataset.recordId, button.dataset.recordMode);
   if (button.dataset.viewAsset) openAsset(button.dataset.viewAsset);
   if (button.dataset.queue) {
@@ -2083,6 +2119,11 @@ $('results').addEventListener('click', event => {
     focus?.focus();
     row?.scrollIntoView({ block: 'nearest' });
   }
+});
+$('close-artist-events').addEventListener('click', () => $('artist-events').close());
+$('artist-events-content').addEventListener('click', event => {
+  const button = event.target.closest('[data-event]');
+  if (button) openEvent(button.dataset.event);
 });
 for (const id of ['search', 'filter', 'sort', 'include-past', 'include-past-items', 'include-inactive-sites']) {
   $(id).addEventListener(id === 'search' ? 'input' : 'change', () => {

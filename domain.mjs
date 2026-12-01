@@ -17,6 +17,24 @@ function group(rows, key) {
   return groups;
 }
 
+export const indexArtistGenres = (rows = []) => group(rows, 'artist_id');
+
+export function lineupGenreIds(lineup, artistGenres) {
+  const ids = new Set();
+  for (const appearance of lineup) {
+    if (appearance.appearance_status === 'cancelled' || appearance.appearance_status === 'withdrawn') continue;
+    for (const link of artistGenres.get(appearance.artist_id) ?? []) ids.add(link.genre_id);
+  }
+  return ids;
+}
+
+export function eventGenreIds(workspace, eventId) {
+  return [...new Set([
+    ...(workspace.genresByEvent.get(eventId) ?? []).map(row => row.genre_id),
+    ...lineupGenreIds(workspace.lineupByEvent.get(eventId) ?? [], workspace.artistGenresByArtist),
+  ])];
+}
+
 export function buildWorkspace(raw) {
   return {
     ...raw,
@@ -30,6 +48,8 @@ export function buildWorkspace(raw) {
     tourById: index(raw.tours),
     assetById: index(raw.assets),
     lineupByEvent: group(raw.event_artists, 'event_id'),
+    appearancesByArtist: group(raw.event_artists, 'artist_id'),
+    artistGenresByArtist: indexArtistGenres(raw.artist_genres),
     genresByEvent: group(raw.event_genres, 'event_id'),
     promotersByEvent: group(raw.event_promoters, 'event_id'),
     toursByEvent: group(raw.event_tours, 'event_id'),

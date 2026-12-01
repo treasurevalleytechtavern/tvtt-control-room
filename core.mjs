@@ -10,6 +10,7 @@ const queries = {
   tasks: ['id,organization_id,event_id,title,task_type,status,priority,due_at', 'id'],
   event_artists: ['id,event_id,artist_id,role,billing_order,appearance_status,announcement_at', 'id'],
   genres: ['id,name', 'id'],
+  artist_genres: ['artist_id,genre_id', 'artist_id,genre_id'],
   event_genres: ['event_id,genre_id', 'event_id,genre_id'],
   event_promoters: ['event_id,promoter_id,role,display_order', 'event_id,promoter_id'],
   event_tours: ['event_id,tour_id,is_primary', 'event_id,tour_id'],
@@ -193,6 +194,7 @@ const eventEditorDirectory = {
   artists: 'id,name,city,region,organization_id,activity_status',
   promoters: 'id,name',
   genres: 'id,name',
+  artist_genres: 'artist_id,genre_id',
   tours: 'id,name,organization_id',
   assets: 'id,title,asset_type,status,storage_bucket,storage_path,mime_type',
   websites: 'id,name,organization_id,status,publishing_scope,auto_match_events,requires_approval,market',
@@ -218,7 +220,7 @@ export async function loadEventEditor(client, id, signal) {
   const discover = client.rpc('event_workspace_snapshot', { target_event_id: id || zero }, { get: true })
     .abortSignal(signal);
   const directory = Promise.all(Object.entries(eventEditorDirectory).map(async ([table, fields]) => {
-    const order = table.startsWith('website_') ? fields : 'id';
+    const order = table.startsWith('website_') || table === 'artist_genres' ? fields : 'id';
     return [table, await readTable(client, table, fields, order, signal)];
   }));
   const [result, choices] = await Promise.all([discover, directory]);
