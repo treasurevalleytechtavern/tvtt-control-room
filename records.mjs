@@ -98,7 +98,7 @@ function selectFields(meta) {
   return [...new Set([...meta.primary, ...meta.fields.map(field => field.key)])].join(',');
 }
 
-export function createRecordsWorkspace(root, { getClient, getScope, canDetach, onChange, onEventEdit, onCreateRelated }) {
+export function createRecordsWorkspace(root, { getClient, getScope, canDetach, onChange, onEventEdit, onCreateRelated, isPastRecord }) {
   let table = 'events';
   let filter = null;
   let version = 0;
@@ -108,6 +108,7 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
   let saving = false;
   let limit = 75;
   let needle = '';
+  let includePast = false;
   let entryPoint = {};
   let requested = null;
 
@@ -139,6 +140,7 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
   function reset() {
     version++;
     dirty = false;
+    includePast = false;
     saving = false;
     rows = [];
     references = new Map();
@@ -150,6 +152,7 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
   async function show(next = table, target, context = null, message = '', entry = {}) {
     if (!getClient() || !recordTypes[next]) return;
     const token = ++version;
+    if (next !== table) includePast = false;
     table = next;
     filter = context;
     entryPoint = entry;
@@ -212,9 +215,12 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
 
   function renderList(message = '') {
     dirty = false;
+    const dated = ['events', 'tours', 'assets'].includes(table)
+      || current().fields.some(field => ['event_id', 'tour_id', 'asset_id'].includes(field.key));
     root.querySelector('#records-content').innerHTML = `
       <div class="controls record-list-controls">
         <label>Search <input id="record-search" type="search" value="${escape(needle)}"></label>
+        ${isPastRecord && dated ? `<label class="checkbox"><input type="checkbox" data-record-include-past${includePast ? ' checked' : ''}> Include past items</label>` : ''}
         ${current().readOnly ? '' : '<button type="button" data-record-action="new">New record</button>'}
       </div>
       ${message ? `<p class="save-status" role="status">${escape(message)}</p>` : ''}
@@ -226,8 +232,10 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
     const meta = current();
     const detachable = isDetachable();
     const fields = displayFields.filter(key => key !== meta.title && getField(meta, key) && key !== filter?.key).slice(0, 4);
-    const all = rows.filter(row => [recordName(row), ...fields.map(key => showValue(getField(meta, key), row[key]))]
-      .join(' ').toLowerCase().includes(needle.toLowerCase().trim()));
+    const now = new Date();
+    const all = rows.filter(row => (includePast || !isPastRecord?.(table, row, now))
+      && [recordName(row), ...fields.map(key => showValue(getField(meta, key), row[key]))]
+        .join(' ').toLowerCase().includes(needle.toLowerCase().trim()));
     const slice = all.slice(0, limit);
     root.querySelector('#record-table').innerHTML = slice.length ? `<p class="count" role="status">${slice.length} of ${all.length}</p>
       <div class="table-wrap" role="region" aria-label="${escape(meta.label)}" tabindex="0">
@@ -557,6 +565,12 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
     fillTable();
   });
   root.addEventListener('change', event => {
+    if (event.target.matches('[data-record-include-past]')) {
+      includePast = event.target.checked;
+      limit = 75;
+      fillTable();
+      return;
+    }
     if (event.target.id !== 'record-area') return;
     if (canLeave()) void show(event.target.value);
     else event.target.value = table;

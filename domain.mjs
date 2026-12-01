@@ -79,6 +79,23 @@ export function isPast(event, now = new Date()) {
   return date < [parts.year, parts.month, parts.day].join('-');
 }
 
+export function isPastRecord(table, row, workspace, now = new Date()) {
+  if (table === 'events') return isPast(row, now);
+  if (!workspace || (table === 'tasks' && openTaskStatuses.has(row.status))) return false;
+  if (row.event_id) {
+    const event = workspace.eventById.get(row.event_id);
+    return Boolean(event && isPast(event, now));
+  }
+  const tour = table === 'tours' ? row : workspace.tourById.get(row.tour_id);
+  if (tour) return isPast({ event_date: tour.start_date, end_date: tour.end_date }, now);
+  const assetId = table === 'assets' ? row.id : row.asset_id;
+  const links = workspace.eventsByAsset.get(assetId) ?? [];
+  return links.length > 0 && links.every(link => {
+    const event = workspace.eventById.get(link.event_id);
+    return event && isPast(event, now);
+  });
+}
+
 export function httpUrl(value) {
   try {
     const url = new URL(value);
