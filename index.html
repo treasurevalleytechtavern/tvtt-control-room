@@ -78,12 +78,41 @@
         </div>
         <p id="client-role" class="badge"></p>
         <p id="client-status" class="error" role="status" hidden></p>
+        <p id="client-edit-status" class="save-status" role="status"></p>
+        <section id="client-events" aria-labelledby="client-events-title">
+          <h2 id="client-events-title">Recent events</h2>
+          <p id="client-events-status" class="count" role="status"></p>
+          <div id="client-event-list"></div>
+        </section>
+        <section id="client-editor-work" aria-labelledby="client-editor-work-title" hidden>
+          <h2 id="client-editor-work-title">Upcoming review tasks</h2>
+          <p id="client-editor-work-status" class="count" role="status"></p>
+          <div id="client-editor-checklist"></div>
+        </section>
+        <form id="contributor-draft" hidden>
+          <h2 id="client-draft-title">Submit an event draft</h2>
+          <fieldset class="event-fields">
+            <label for="contributor-event-name">Event name
+              <input id="contributor-event-name" required maxlength="150">
+            </label>
+            <label for="contributor-event-date">Event date
+              <input id="contributor-event-date" type="date" required>
+            </label>
+            <label class="full-field" for="contributor-event-description">Description (optional)
+              <textarea id="contributor-event-description" rows="3" maxlength="2000"></textarea>
+            </label>
+          </fieldset>
+          <button id="submit-contributor-draft" class="primary" type="submit">Submit for review</button>
+          <button id="cancel-client-edit" type="button" hidden>Cancel</button>
+          <p id="contributor-draft-status" class="save-status" role="status"></p>
+        </form>
       </section>
 
       <div id="workspace" class="workspace" hidden>
         <aside class="sidebar">
           <label for="client">Client</label>
           <select id="client"><option value="">All clients</option></select>
+          <button id="add-client-organization" class="record-link" type="button">Add new organization</button>
           <nav id="navigation" aria-label="Control Room">
             <button type="button" data-screen="dashboard">Dashboard</button>
             <button type="button" data-screen="events">Events</button>
@@ -119,11 +148,18 @@
           </div>
           <div id="results"></div>
           <div id="records" hidden></div>
-          <form id="membership-editor" class="gate-card membership-editor" hidden>
+          <section id="access-management" aria-label="Authorized users" hidden>
+            <p id="access-directory-status" class="count" role="status"></p>
+            <p id="display-name-notice" class="save-status" role="status"></p>
+            <div id="access-directory" class="table-wrap" tabindex="0" aria-label="Authorized users and memberships" hidden></div>
+            <details id="membership-tools" class="gate-card membership-editor">
+            <summary>Assign or look up by Auth UUID</summary>
+            <form id="membership-editor">
             <fieldset id="membership-lookup-fields" class="event-fields">
               <div>
                 <label for="membership-organization">Organization</label>
                 <select id="membership-organization" required><option value="">Choose an organization</option></select>
+                <button id="add-membership-organization" class="record-link" type="button">Add new organization</button>
               </div>
               <label for="membership-user">Supabase Auth user UUID
                 <input id="membership-user" type="text" autocomplete="off" spellcheck="false" required
@@ -152,7 +188,9 @@
               </div>
               <button id="save-membership" class="primary" type="button">Save membership</button>
             </fieldset>
-          </form>
+            </form>
+            </details>
+          </section>
         </section>
       </div>
     </main>
@@ -162,6 +200,33 @@
       <p>Issues? Please contact <a href="mailto:cambria@treasurevalleytechtavern.com">Cambria</a>.</p>
     </footer>
 
+    <dialog id="edit-display-name" aria-labelledby="edit-display-name-title">
+      <header><h2 id="edit-display-name-title">Edit display name</h2></header>
+      <form id="edit-display-name-form" class="display-name-form">
+        <p id="edit-display-name-account"></p>
+        <label for="display-name-value">Display name</label>
+        <input id="display-name-value" type="text" maxlength="100" autocomplete="off">
+        <p id="display-name-error" class="error" role="status"></p>
+        <div class="actions">
+          <button id="cancel-display-name" type="button">Cancel</button>
+          <button id="save-display-name" class="primary" type="submit">Save name</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="publish-client-show" aria-labelledby="publish-client-show-title">
+      <header><h2 id="publish-client-show-title">Publish show</h2></header>
+      <form id="publish-client-show-form" class="display-name-form">
+        <p id="publish-client-show-name"></p>
+        <label for="client-publish-website">Website</label>
+        <select id="client-publish-website" required></select>
+        <p>This makes the show public on the selected website.</p>
+        <p id="publish-client-show-error" class="error" role="status"></p>
+        <div class="actions">
+          <button id="cancel-client-publish" type="button">Cancel</button>
+          <button id="submit-client-publish" class="primary" type="submit">Publish now</button>
+        </div>
+      </form>
+    </dialog>
     <dialog id="inspector" aria-labelledby="inspector-title">
       <header>
         <div><h2 id="inspector-title"></h2><p id="inspector-subtitle"></p></div>

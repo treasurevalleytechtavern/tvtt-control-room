@@ -112,6 +112,9 @@ a { color: var(--cyan); }
 .sidebar { background: #070b0df2; border-right: 1px solid var(--line); padding: 1rem .75rem; }
 .sidebar label, .nav-label { display: block; color: var(--muted); font-size: .875rem; margin: 0 0 .25rem .3rem; }
 .sidebar select { width: 100%; }
+#add-client-organization { margin-top: .35rem; }
+.related-record-dialog { width: min(42rem, calc(100% - 1rem)); }
+.related-record-body { overflow: auto; padding: 1rem; }
 nav { display: grid; gap: .2rem; margin-top: .9rem; }
 nav button { text-align: left; background: transparent; border-color: transparent; }
 nav button[aria-current="page"] { background: var(--active); border-color: var(--active-line); color: var(--cyan); }
@@ -162,7 +165,20 @@ td:first-child { min-width: 9rem; }
 #client-switcher { display: grid; gap: .3rem; margin-bottom: .9rem; }
 .client-workspace select { min-width: 0; width: 100%; }
 .client-workspace .error { margin-top: .75rem; }
-.membership-editor { max-width: 42rem; }
+#client-events, #client-editor-work, #contributor-draft { margin-top: 1.2rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+#client-event-list ul { padding-inline-start: 1.2rem; }
+#client-event-list li + li { margin-top: .55rem; }
+#contributor-draft-status:not(:empty) { margin-top: .75rem; }
+.membership-editor { max-width: 42rem; margin-top: 1rem; }
+.membership-editor summary { cursor: pointer; }
+#access-directory select { width: 100%; min-width: 10rem; }
+#access-directory .count { display: block; }
+#access-directory .access-row-status { min-width: 8rem; }
+#access-directory [data-edit-display-name] { margin-top: .3rem; }
+#edit-display-name, #publish-client-show { width: min(28rem, calc(100% - 1rem)); }
+.display-name-form { display: grid; gap: .55rem; padding: 1rem; overflow-wrap: anywhere; }
+.display-name-form input { min-width: 0; }
+.display-name-form .actions { justify-content: flex-end; }
 .membership-editor .event-fields { margin-top: .5rem; }
 .membership-editor .event-fields label { min-width: 0; }
 .membership-editor .event-fields > div { display: grid; gap: .3rem; min-width: 0; }

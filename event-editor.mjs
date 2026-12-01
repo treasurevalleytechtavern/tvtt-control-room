@@ -24,7 +24,7 @@ function localDateTime(value) {
   return date.toISOString().slice(0, 16);
 }
 
-export function createEventEditor(dialog, { getClient, getScope, getSetupProjectRef, onSaved, onCancel }) {
+export function createEventEditor(dialog, { getClient, getScope, getSetupProjectRef, onSaved, onCancel, onCreateRelated }) {
   const body = dialog.querySelector('.event-editor-body');
   const title = dialog.querySelector('h2');
   const form = dialog.querySelector('form');
@@ -162,7 +162,7 @@ export function createEventEditor(dialog, { getClient, getScope, getSetupProject
     const fold = (title, content, open = false, key = title) => `<details class="draft-optional"
       data-draft-optional="${esc(key)}" ${open || work.optional.get(key) ? 'open' : ''}>
       <summary>${esc(title)}</summary>${content}</details>`;
-    function picker(name, values, attributes, selected = '', priority = [], emptyLabel = 'Choose…') {
+    function picker(name, values, attributes, selected = '', priority = [], emptyLabel = 'Choose…', creation = null) {
       const id = `draft-picker-${serial++}`;
       const first = new Set(priority.map(row => row.id));
       const options = values.map(row => ({ id: row.id, text: [row.name || row.title, row.city, row.region,
@@ -174,12 +174,16 @@ export function createEventEditor(dialog, { getClient, getScope, getSetupProject
           <option value="">${esc(options.length ? 'Choose…' : emptyLabel)}</option>${options.map(item => `<option value="${esc(item.id)}" ${item.id === selected ? 'selected' : ''}>${esc(item.text)}</option>`).join('')}
         </select></label>${options.length > 8 ? `<details class="draft-picker-search">
           <summary>${esc(searchName)}</summary><input type="search" aria-label="${esc(searchName)}" data-search-picker="${id}">
-        </details>` : ''}</div>`;
+        </details>` : ''}${creation && onCreateRelated ? `<button class="record-link" type="button"
+          data-draft-action="create-registry" data-registry-type="${creation.type}" data-link-section="${creation.section}"
+          data-registry-picker="${id}">Add new ${creation.label}</button>` : ''}</div>`;
     }
     function addPicker(section, name, registryName, { priority, candidates = registry(work, registryName), emptyLabel } = {}) {
       const key = rowKeys[section];
       const used = new Set(draft[section].map(row => row[key]));
-      return picker(name, candidates.filter(row => !used.has(row.id)), `data-add-link="${section}"`, '', priority, emptyLabel);
+      const labels = { promoters: 'promoter', tours: 'tour', genres: 'genre', assets: 'media asset', websites: 'website' };
+      const creation = labels[registryName] ? { type: registryName, label: labels[registryName], section } : null;
+      return picker(name, candidates.filter(row => !used.has(row.id)), `data-add-link="${section}"`, '', priority, emptyLabel, creation);
     }
     function suggestion(section, rows) {
       if (!rows.length) return '';
@@ -193,7 +197,7 @@ export function createEventEditor(dialog, { getClient, getScope, getSetupProject
         </div>${fields}</div>`;
     }
     function inlineCreate(kind, name) {
-      return fold(`Create ${name}`, `<div class="draft-inline" data-inline-create="${kind}">
+      return fold(`Add new ${name}`, `<div class="draft-inline" data-inline-create="${kind}">
         ${grid('<label>Name<input type="text" data-inline-field="name"></label>',
           kind === 'sources' ? '<label>Source URL<input type="url" data-inline-field="url"></label>' :
             '<label>City<input type="text" data-inline-field="city"></label><label>Region<input type="text" data-inline-field="region"></label>',
@@ -214,9 +218,10 @@ export function createEventEditor(dialog, { getClient, getScope, getSetupProject
       event('name', 'Event name'),
       event('event_type', 'Event type', { choices: choice('events', 'event_type') }),
     ) + row('draft-location',
-      picker('Client organization', directory.organizations, dataset('event', 'organization_id'), e.organization_id),
+      picker('Client organization', directory.organizations, dataset('event', 'organization_id'), e.organization_id, [], 'No organizations',
+        { type: 'organizations', section: 'organization', label: 'organization' }),
       picker('Venue', registry(work, 'venues'), dataset('event', 'venue_id'), e.venue_id, clientVenues),
-    ) + inlineCreate('venues', 'a venue') + row('draft-schedule',
+    ) + inlineCreate('venues', 'venue') + row('draft-schedule',
       event('event_date', 'Event date', { type: 'date' }),
       event('doors_time', 'Doors', { type: 'time' }), event('show_time', 'Show time', { type: 'time' }),
     ) + row('draft-schedule',
@@ -235,7 +240,7 @@ export function createEventEditor(dialog, { getClient, getScope, getSetupProject
             ? snapshot.event[key] : new Date(snapshot.event[key]).toLocaleString())}</dd></div>`).join('')}</dl>`) : '');
 
     const lineup = suggestion('lineup', artists) + addPicker('lineup', 'Add artist', 'artists', { priority: artists })
-      + inlineCreate('artists', 'an artist')
+      + inlineCreate('artists', 'artist')
       + [...draft.lineup].sort((a, b) => (a.billing_order ?? Infinity) - (b.billing_order ?? Infinity))
         .map(row => item('lineup', row, displayName('artists', row.artist_id), grid(
         enumField('lineup', row, 'role', 'Role', 'event_artists'),
@@ -330,7 +335,7 @@ export function createEventEditor(dialog, { getClient, getScope, getSetupProject
       ), false, `website-${row.website_id}`), existing('publications', row) ? (row.status === 'unpublished' ? '' : 'Mark unpublished') : undefined)).join('');
     const research = grid(event('verification_status', 'Event verification', { choices: choice('events', 'verification_status') }))
       + '<div class="actions draft-actions"><button type="button" data-draft-action="add" data-link-section="research">Add verification</button><button type="button" data-draft-action="add" data-link-section="notes">Add private note</button></div>'
-      + inlineCreate('sources', 'a source')
+      + inlineCreate('sources', 'source')
       + draft.research.map(row => item('research', row, row.field_name || 'Verification', grid(
         field('research', row, 'field_name', 'Field or topic'),
         enumField('research', row, 'result', 'Result', 'verification_records'),
@@ -511,6 +516,24 @@ export function createEventEditor(dialog, { getClient, getScope, getSetupProject
     const { draftAction: action, linkSection: section, target } = button.dataset;
     if (action === 'check-setup') { void checkSetup(work, button); return; }
     if (action === 'copy-setup') { void copySetup(work); return; }
+    if (action === 'create-registry') {
+      const type = button.dataset.registryType;
+      const name = body.querySelector(`[data-search-picker="${button.dataset.registryPicker}"]`)?.value.trim() || '';
+      onCreateRelated?.(type, {
+        organizationId: work.draft.event.organization_id, name,
+        onCreated(row) {
+          if (!isCurrent(work)) return;
+          work.directory[type].push(row);
+          if (section === 'organization') {
+            work.draft.event.organization_id = row.id;
+            applyOrganizationDefaults(work);
+            work.dirty = true;
+          } else addLink(work, section, row.id);
+          refreshSection(work, button);
+        },
+      });
+      return;
+    }
     if (action === 'add' || action === 'suggest') addLink(work, section, target || crypto.randomUUID());
     else if (action === 'remove') {
       const key = rowKeys[section];

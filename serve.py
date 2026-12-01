@@ -91,13 +91,28 @@ def build_static():
         destination.write_bytes((ROOT / path).read_bytes())
     index_path = output / "index.html"
     index = index_path.read_text(encoding="utf-8")
-    # Pages caches each URL independently. Give updated entry points new URLs.
-    for filename in ("styles.css", "app.mjs"):
+    # Fingerprint imports before their entry point so Pages serves matching modules.
+    versioned = {}
+
+    def version_asset(filename):
+        if filename in versioned:
+            return versioned[filename]
         asset = output / filename
         contents = asset.read_bytes()
+        if asset.suffix == ".mjs":
+            def version_import(match):
+                name = version_asset(match[3].decode("ascii")).encode("ascii")
+                return match[1] + match[2] + b"./" + name + match[2]
+
+            contents = re.sub(rb"""(from\s+)(['"])\./([a-z0-9-]+\.mjs)\2""", version_import, contents)
         version = hashlib.sha256(contents).hexdigest()[:12]
         versioned_name = f"{asset.stem}.{version}{asset.suffix}"
         (output / versioned_name).write_bytes(contents)
+        versioned[filename] = versioned_name
+        return versioned_name
+
+    for filename in ("styles.css", "app.mjs"):
+        versioned_name = version_asset(filename)
         index = index.replace(f'"./{filename}"', f'"./{versioned_name}"')
     index_path.write_text(index, encoding="utf-8")
     (output / CONFIG_PATH.lstrip("/")).write_text(json.dumps(config) + "\n", encoding="utf-8")

@@ -3,6 +3,7 @@ import { connect, isAdministrator, readWorkspace, readAccountMemberships, saveTi
 import { buildWorkspace, inClientScope, dashboard, isPast, label, clock, httpUrl, assetImageCandidates, assetLinkUrl, byDate } from './domain.mjs';
 import { createRecordsWorkspace } from './records.mjs';
 import { createEventEditor } from './event-editor.mjs';
+import { recordTypes } from './record-fields.mjs';
 
 const $ = id => document.getElementById(id);
 const escapes = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -11,6 +12,7 @@ const join = (...values) => values.filter(Boolean).join(' · ');
 const text = value => escape(value || '—');
 const time = value => value?.slice(0, 5);
 const tableLimit = 50;
+const relatedRecordEditors = new Map();
 const state = {
   client: null, user: null, platformAdmin: false, generation: 0, request: null, data: null,
   administratorStatus: 'checking', memberships: null, clientOrganizations: null, organizationAccessFailed: false,
@@ -19,6 +21,11 @@ const state = {
   inspectedAsset: null, assetBaseUrls: {}, canDetachRelationships: false, returnScreen: null, returnEvent: null,
   recordRefresh: null, projectRef: '', eventSection: 'overview', assetReturnEvent: null, editorReturnEvent: null,
   membershipLookup: null,
+  accessDirectoryRequest: null,
+  displayNameEdit: null,
+  contributorDraft: null,
+  clientEvents: [], clientEventRequest: null, clientEdit: null,
+  clientEditorWork: null, clientPublish: null,
 };
 const records = createRecordsWorkspace($('records'), {
   getScope: () => state.scope,
@@ -26,11 +33,13 @@ const records = createRecordsWorkspace($('records'), {
   canDetach: () => state.platformAdmin && state.canDetachRelationships,
   onChange: () => { state.recordRefresh = refreshData(); },
   onEventEdit: launchEventEditor,
+  onCreateRelated: openRelatedRecord,
 });
 const unifiedEditor = createEventEditor($('unified-event-editor'), {
   getClient: () => state.platformAdmin && state.client,
   getScope: () => state.scope,
   getSetupProjectRef: () => state.localSetup ? state.projectRef : null,
+  onCreateRelated: openRelatedRecord,
   onSaved: async id => {
     const generation = state.generation;
     state.editorReturnEvent = null;
@@ -121,6 +130,8 @@ const administratorLabels = {
   denied: 'No platform administrator access', unavailable: 'Could not verify administrator access',
 };
 const organizationRole = role => role === 'admin' ? 'Organization administrator' : `Organization ${role}`;
+const clientEditorRoles = new Set(['owner', 'admin', 'editor']);
+const canSubmitClientDraft = role => role === 'contributor' || clientEditorRoles.has(role);
 
 function renderAccount() {
   if (!state.user) return;
@@ -183,10 +194,230 @@ function renderClientOrganization() {
   if (!organization) return;
   $('client-title').textContent = organization.name;
   $('client-role').textContent = organizationRole(organization.role);
+  $('contributor-draft').hidden = !canSubmitClientDraft(organization.role);
+  void loadClientEvents(organization);
   renderAccount();
 }
 
+async function loadClientEvents(organization) {
+  state.clientEventRequest?.abort();
+  const request = new AbortController();
+  state.clientEventRequest = request;
+  const status = $('client-events-status');
+  const editor = clientEditorRoles.has(organization.role);
+  $('client-editor-work').hidden = !editor;
+  $('client-editor-work-status').textContent = editor ? 'Loading review tasks…' : '';
+  $('client-editor-checklist').replaceChildren();
+  state.clientEditorWork = null;
+  state.clientEvents = [];
+  $('client-event-list').replaceChildren();
+  status.textContent = 'Loading events…';
+  try {
+    const params = { target_organization: organization.id };
+    const [{ data, error }, work] = await Promise.all([
+      state.client.rpc('read_control_room_client_events', params).abortSignal(request.signal),
+      editor ? Promise.resolve(state.client.rpc('read_control_room_editor_work', params).abortSignal(request.signal))
+        .catch(error => ({ error })) : null,
+    ]);
+    if (request.signal.aborted) return;
+    if (error) throw error;
+    state.clientEvents = data;
+    if (editor) renderClientEditorWork(work);
+    status.textContent = data.length ? '' : 'No events available yet.';
+    if (!data.length) return;
+    $('client-event-list').innerHTML = `<ul>${data.map(row => {
+      const draft = row.status === 'pending' && row.publication_status === 'private';
+      const title = escape(row.name);
+      const publication = row.publication_status === 'approved' ? 'Approved' : draft ? 'Private draft' : 'Private event';
+      const metadata = escape(join(row.event_date, publication));
+      const edit = draft && clientEditorRoles.has(organization.role)
+        ? ` <button class="record-link" type="button" data-client-edit="${escape(row.id)}" aria-label="Edit ${title}">Edit draft</button>` : '';
+      const description = row.short_description ? `<p>${escape(row.short_description)}</p>` : '';
+      const review = state.clientEditorWork?.reviews.find(item => item.id === row.id);
+      const confirm = state.clientEditorWork && row.event_date && (row.status === 'pending' || review?.needs_confirmation)
+        ? ` <button class="record-link" type="button" data-client-confirm="${escape(row.id)}">Confirm booking</button>` : '';
+      const publish = row.status === 'active' && !review?.needs_confirmation && clientPublishDestinations(row.id).length
+        ? ` <button class="record-link" type="button" data-client-publish="${escape(row.id)}">Publish show</button>` : '';
+      return `<li id="client-event-${escape(row.id)}" tabindex="-1"><strong>${title}</strong><br>
+        <span class="count">${metadata}</span>${edit}${confirm}${publish}${description}</li>`;
+    }).join('')}</ul>`;
+  } catch (error) {
+    if (!request.signal.aborted) status.textContent = error.code === 'PGRST202'
+      ? 'Event browsing is waiting for the TVTT Core migration.' : 'Could not load events.';
+  }
+}
+
+function clientPublishDestinations(eventId) {
+  const work = state.clientEditorWork;
+  return work?.websites.filter(site => site.status === 'active' && !work.publications.some(publication =>
+    publication.event_id === eventId && publication.website_id === site.id)) ?? [];
+}
+
+function renderClientEditorWork(result) {
+  const status = $('client-editor-work-status');
+  if (result?.error || !result?.data) {
+    status.textContent = result?.error?.code === 'PGRST202'
+      ? 'Review tasks and publishing are waiting for the TVTT Core migration.' : 'Could not load review tasks.';
+    return;
+  }
+  const work = result.data;
+  state.clientEditorWork = work;
+  const activeWebsite = work.websites.some(site => site.status === 'active');
+  status.textContent = activeWebsite ? (work.reviews.length ? '' : 'Nothing needs review.')
+    : 'Publishing is available once TVTT activates an organization website.';
+  if (!work.reviews.length) return;
+  $('client-editor-checklist').innerHTML = `<ul>${work.reviews.map(review => {
+    const title = escape(review.name);
+    const event = state.clientEvents.some(row => row.id === review.id)
+      ? `<a href="#client-event-${escape(review.id)}">${title}</a>` : `<strong>${title}</strong>`;
+    const tasks = review.tasks.map(task => escape(join(label(task.type), label(task.status)))).join(', ');
+    const checks = review.checks.length ? `<ul>${review.checks.map(check => `<li>${escape(check)}</li>`).join('')}</ul>` : '';
+    return `<li>${event}${tasks ? `<p class="count">${tasks}</p>` : ''}${checks}</li>`;
+  }).join('')}</ul>`;
+}
+
+async function confirmClientShow(organization, event) {
+  if (state.clientEdit) {
+    contributorDraftStatus('Save or cancel the draft edit before confirming.', true);
+    return;
+  }
+  const status = $('client-edit-status');
+  setContributorDraftBusy(true);
+  status.classList.remove('error');
+  status.textContent = 'Confirming booking…';
+  const generation = state.generation;
+  try {
+    const { error } = await state.client.rpc('confirm_control_room_client_show', {
+      target_organization: organization.id, target_event: event.id, expected_updated_at: event.updated_at,
+    });
+    if (generation !== state.generation) return;
+    if (error) throw error;
+    status.textContent = 'Booking confirmed.';
+    void loadClientEvents(organization);
+  } catch (error) {
+    if (generation !== state.generation) return;
+    status.classList.add('error');
+    status.textContent = ['40001', '22023', '42501'].includes(error.code) ? error.message : 'Could not confirm the booking.';
+    if (error.code === '40001') void loadClientEvents(organization);
+  } finally {
+    if (generation === state.generation) setContributorDraftBusy(false);
+  }
+}
+
+function closeClientPublish() {
+  state.clientPublish = null;
+  $('publish-client-show').close();
+  $('publish-client-show-error').textContent = '';
+  $('client-publish-website').replaceChildren();
+  $('client-publish-website').disabled = $('submit-client-publish').disabled = $('cancel-client-publish').disabled = false;
+}
+
+async function publishClientShow(event) {
+  event.preventDefault();
+  const pending = state.clientPublish;
+  if (!pending || $('submit-client-publish').disabled) return;
+  const destination = $('client-publish-website').value;
+  $('client-publish-website').disabled = $('submit-client-publish').disabled = $('cancel-client-publish').disabled = true;
+  $('publish-client-show-error').textContent = '';
+  try {
+    const { error } = await state.client.rpc('publish_control_room_client_show', {
+      target_organization: pending.organization.id, target_event: pending.event.id,
+      target_website: destination, expected_updated_at: pending.event.updated_at,
+    });
+    if (state.clientPublish !== pending) return;
+    if (error) throw error;
+    closeClientPublish();
+    $('client-edit-status').classList.remove('error');
+    $('client-edit-status').textContent = 'Show published to the selected website feed.';
+    void loadClientEvents(pending.organization);
+  } catch (error) {
+    if (state.clientPublish !== pending) return;
+    $('publish-client-show-error').textContent = ['40001', '22023', '42501'].includes(error.code)
+      ? error.message : 'Could not confirm publication. Check the website before retrying.';
+    if (error.code === '40001') void loadClientEvents(pending.organization);
+  } finally {
+    if (state.clientPublish === pending) {
+      $('client-publish-website').disabled = $('submit-client-publish').disabled = $('cancel-client-publish').disabled = false;
+    }
+  }
+}
+
+function resetContributorDraft() {
+  state.contributorDraft = null;
+  state.clientEdit = null;
+  $('contributor-draft').reset();
+  $('client-draft-title').textContent = 'Submit an event draft';
+  $('submit-contributor-draft').textContent = 'Submit for review';
+  $('cancel-client-edit').hidden = true;
+  setContributorDraftBusy(false);
+  contributorDraftStatus('');
+  $('client-edit-status').textContent = '';
+  $('client-edit-status').classList.remove('error');
+}
+
+function setContributorDraftBusy(busy) {
+  $('client-organization').disabled = busy;
+  $('contributor-draft').querySelector('fieldset').disabled = busy;
+  $('submit-contributor-draft').disabled = busy;
+  $('cancel-client-edit').disabled = busy;
+}
+
+function contributorDraftStatus(message, error = false) {
+  $('contributor-draft-status').textContent = message;
+  $('contributor-draft-status').classList.toggle('error', error);
+}
+
+async function submitContributorDraft(event) {
+  event.preventDefault();
+  const organization = state.clientOrganizations?.find(row => row.id === $('client-organization').value);
+  const editing = state.clientEdit;
+  if (!organization || $('submit-contributor-draft').disabled || (editing
+    ? !clientEditorRoles.has(organization.role) : !canSubmitClientDraft(organization.role))) return;
+  const fields = {
+    target_organization: organization.id,
+    event_name: $('contributor-event-name').value.trim(),
+    show_date: $('contributor-event-date').value,
+    event_description: $('contributor-event-description').value.trim(),
+  };
+  if (!fields.event_name) {
+    contributorDraftStatus('Enter an event name.', true);
+    $('contributor-event-name').focus();
+    return;
+  }
+  const key = JSON.stringify(fields);
+  const submission = state.contributorDraft?.key === key ? state.contributorDraft : { key, id: crypto.randomUUID() };
+  state.contributorDraft = submission;
+  setContributorDraftBusy(true);
+  contributorDraftStatus('Submitting draft…');
+  try {
+    const { data, error } = editing
+      ? await state.client.rpc('edit_control_room_client_draft', { ...fields,
+        target_event: editing.id, expected_updated_at: editing.updated_at })
+      : await state.client.rpc('submit_control_room_event_draft', { ...fields, request_id: submission.id });
+    if (state.contributorDraft !== submission) return;
+    if (error || !data) throw error ?? new Error('The save was not confirmed.');
+    resetContributorDraft();
+    if (editing) {
+      $('client-edit-status').textContent = 'Draft saved.';
+    } else contributorDraftStatus('Draft submitted for review. It is private.');
+    void loadClientEvents(organization);
+  } catch (error) {
+    if (state.contributorDraft !== submission) return;
+    const messages = {
+      '42501': 'Your membership does not allow this action.',
+      '22023': 'Check the event name, date, and description.',
+      '40001': 'This draft has changed. Reopen it from the events list.',
+      PGRST202: 'Draft submission is waiting for the TVTT Core database migration.',
+    };
+    contributorDraftStatus(messages[error.code] ?? 'Could not confirm submission. Retry with the same details.', true);
+    if (editing && error.code === '40001') void loadClientEvents(organization);
+  } finally {
+    if (state.contributorDraft === submission) setContributorDraftBusy(false);
+  }
+}
+
 function clearWorkspace() {
+  for (const close of relatedRecordEditors.values()) close(true);
   unifiedEditor.reset();
   state.request?.abort();
   state.request = null;
@@ -224,7 +455,21 @@ function clearWorkspace() {
   $('client-role').textContent = '';
   $('client-status').textContent = '';
   $('client-status').hidden = true;
+  state.clientEventRequest?.abort();
+  closeClientPublish();
+  state.clientEditorWork = null;
+  state.clientEvents = [];
+  $('client-event-list').replaceChildren();
+  resetContributorDraft();
   $('membership-editor').reset();
+  $('membership-tools').open = false;
+  state.accessDirectoryRequest?.abort();
+  state.accessDirectoryRequest = null;
+  $('access-directory').replaceChildren();
+  $('access-directory').hidden = true;
+  $('access-directory-status').textContent = '';
+  $('display-name-notice').textContent = '';
+  closeDisplayNameEditor();
   replaceOptions($('membership-organization'), [option('', 'Choose an organization')], '');
   resetMembershipEditor();
   $('client').replaceChildren(option('', 'All clients'));
@@ -373,8 +618,7 @@ async function lookupMembership(saved = false) {
   setMembershipBusy(true);
   membershipMessage('Looking up membership…');
   try {
-    const { data, error } = await state.client.from('organization_memberships').select('role,status,updated_at')
-      .eq('organization_id', organization).eq('user_id', user).maybeSingle();
+    const { data, error } = await readMembership(organization, user);
     if (state.membershipLookup !== lookup) return;
     if (error) throw error;
     lookup.updatedAt = data?.updated_at ?? null;
@@ -391,34 +635,236 @@ async function lookupMembership(saved = false) {
   }
 }
 
+function readMembership(organization, user) {
+  return state.client.from('organization_memberships').select('role,status,updated_at')
+    .eq('organization_id', organization).eq('user_id', user).maybeSingle();
+}
+
+function writeMembership({ organization, user, updatedAt }, role, status) {
+  return state.client.rpc('save_control_room_membership', {
+    target_organization: organization,
+    target_user: user,
+    membership_role: role,
+    membership_status: status,
+    expected_updated_at: updatedAt,
+  });
+}
+
+function membershipSaveError(error) {
+  if (['22023', '40001', '42501'].includes(error.code)) return error.message;
+  if (error.code === 'PGRST202') return 'Membership editing is waiting for the TVTT Core database migration.';
+  return 'Could not confirm the save. Reload the membership before retrying.';
+}
+
 async function saveMembership() {
   const lookup = state.membershipLookup;
   if (!state.platformAdmin || !lookup || $('membership-edit-fields').hidden || $('membership-edit-fields').disabled) return;
   setMembershipBusy(true);
   membershipMessage('Saving membership…');
   try {
-    const { error } = await state.client.rpc('save_control_room_membership', {
-      target_organization: lookup.organization,
-      target_user: lookup.user,
-      membership_role: $('membership-role').value,
-      membership_status: $('membership-state').value,
-      expected_updated_at: lookup.updatedAt,
-    });
+    const { error } = await writeMembership(lookup, $('membership-role').value, $('membership-state').value);
     if (state.membershipLookup !== lookup) return;
     if (error) throw error;
     setMembershipBusy(false);
     await lookupMembership(true);
+    if (state.screen === 'access') void loadAccessDirectory();
   } catch (error) {
     if (state.membershipLookup !== lookup) return;
-    const message = ['22023', '40001', '42501'].includes(error.code) ? error.message
-      : error.code === 'PGRST202' ? 'Membership editing is waiting for the TVTT Core database migration.'
-      : 'Could not confirm the save. Look up the membership again before retrying.';
     if (!['22023', '42501', 'PGRST202'].includes(error.code)) {
       $('membership-edit-fields').hidden = true;
     }
-    membershipMessage(message, true);
+    membershipMessage(membershipSaveError(error), true);
   } finally {
     if (state.membershipLookup === lookup) setMembershipBusy(false);
+  }
+}
+
+async function readAccessRows(query, signal) {
+  const rows = [];
+  const pageSize = 250;
+  while (true) {
+    const { data, error, count } = await query().range(rows.length, rows.length + pageSize - 1).abortSignal(signal);
+    if (error) throw error;
+    rows.push(...data);
+    if (!data.length || (count === null ? data.length < pageSize : rows.length >= count)) return rows;
+  }
+}
+
+function accessDisplayName(value) {
+  return value?.trim() || 'No display name';
+}
+
+function accessOptions(id, value) {
+  return Array.from($(id).options).map(item =>
+    `<option value="${escape(item.value)}"${item.value === value ? ' selected' : ''}>${escape(item.text)}</option>`).join('');
+}
+
+function renderAccessDirectory(memberships, administrators, accounts, profiles) {
+  const accountsById = new Map(accounts.map(account => [account.id, account]));
+  const namesById = new Map(profiles.map(profile => [profile.id, profile.display_name]));
+  const assigned = new Set([...memberships, ...administrators].map(row => row.user_id));
+  const unassigned = accounts.filter(account => !assigned.has(account.id));
+  const memberCell = row => {
+    const account = accountsById.get(row.user_id);
+    const name = namesById.get(row.user_id);
+    const email = account?.email ? `<small class="count">${escape(account.email)}</small>` : '';
+    const original = name == null ? '' : ` data-profile-name="${escape(name)}"`;
+    return `<td data-profile-user="${escape(row.user_id)}"${original}>
+      <strong data-display-name>${escape(accessDisplayName(name))}</strong>${email}<small class="count">${escape(row.user_id)}</small>
+      <button class="record-link" type="button" data-edit-display-name>Edit name</button></td>`;
+  };
+  const unassignedRows = unassigned.map(account => `<tr>
+    ${memberCell({ user_id: account.id })}<td>Unassigned</td><td>—</td><td>${escape(account.account_status)}</td>
+    <td>${account.account_status === 'Confirmed' ? `<button type="button" data-assign-auth="${escape(account.id)}">Assign access</button>` : ''}</td></tr>`);
+  const platformRows = administrators.map(row => `<tr>${memberCell(row)}<td>All organizations</td>
+    <td>Platform administrator</td><td>Granted</td><td></td></tr>`);
+  const memberRows = memberships.sort((a, b) => accessDisplayName(namesById.get(a.user_id)).localeCompare(accessDisplayName(namesById.get(b.user_id)))
+    || (a.organizations?.name ?? '').localeCompare(b.organizations?.name ?? '')).map(row => {
+    const organization = row.organizations?.name ?? row.organization_id;
+    const displayName = accessDisplayName(namesById.get(row.user_id));
+    const self = row.user_id === state.user.id;
+    const context = escape(`${displayName} at ${organization}`);
+    return `<tr data-user="${escape(row.user_id)}" data-organization="${escape(row.organization_id)}"
+      data-updated-at="${escape(row.updated_at)}">
+      ${memberCell(row)}<td>${escape(organization)}</td>
+      <td>${self ? badge(row.role) : `<select data-membership-role aria-label="Role for ${context}">${accessOptions('membership-role', row.role)}</select>`}</td>
+      <td>${self ? badge(row.status) : `<select data-membership-status aria-label="Status for ${context}">${accessOptions('membership-state', row.status)}</select>`}</td>
+      <td>${self ? 'Your membership' : `<button type="button" data-save-membership disabled>Save</button>
+        <p class="access-row-status count" role="status"></p>`}</td></tr>`;
+  });
+  const directory = $('access-directory');
+  directory.innerHTML = `<table aria-label="Authorized users and organization memberships"><thead><tr>
+    <th scope="col">Display name</th><th scope="col">Organization</th><th scope="col">Role</th>
+    <th scope="col">Status</th><th scope="col">Actions</th></tr></thead>
+    <tbody>${unassignedRows.join('')}${platformRows.join('')}${memberRows.join('')}</tbody></table>`;
+  directory.hidden = !assigned.size && !unassigned.length;
+  return { count: assigned.size + unassigned.length, needsAssignment: unassigned.filter(account => account.account_status === 'Confirmed').length };
+}
+
+async function loadAccessDirectory() {
+  if (!state.platformAdmin) return;
+  state.accessDirectoryRequest?.abort();
+  const request = new AbortController();
+  state.accessDirectoryRequest = request;
+  const status = $('access-directory-status');
+  status.classList.remove('error');
+  status.textContent = 'Loading authorized users…';
+  try {
+    const [memberships, administrators, authAccounts, profiles] = await Promise.all([
+      readAccessRows(() => state.client.from('organization_memberships')
+        .select('organization_id,user_id,role,status,updated_at,organizations(name)', { count: 'exact' }).order('id'), request.signal),
+      readAccessRows(() => state.client.from('platform_admins').select('user_id', { count: 'exact' }).order('user_id'), request.signal),
+      readAccessRows(() => state.client.rpc('list_control_room_auth_accounts', {}, { count: 'exact' }), request.signal)
+        .then(rows => ({ rows }), error => ({ error })),
+      readAccessRows(() => state.client.from('profiles').select('id,display_name', { count: 'exact' }).order('id'), request.signal),
+    ]);
+    if (request.signal.aborted) return;
+    const { count, needsAssignment } = renderAccessDirectory(memberships, administrators, authAccounts.rows ?? [], profiles);
+    const summary = `${count} ${count === 1 ? 'account' : 'accounts'}`;
+    status.textContent = authAccounts.error ? `${summary} in TVTT Core. ${authAccounts.error.code === 'PGRST202'
+      ? 'Auth account discovery is waiting for the database migration.' : 'Could not load Supabase Auth accounts.'}`
+      : `${summary} · ${needsAssignment} need assignment`;
+  } catch {
+    if (request.signal.aborted) return;
+    status.classList.add('error');
+    status.textContent = 'Could not load authorized users. Try Refresh.';
+  } finally {
+    if (state.accessDirectoryRequest === request) state.accessDirectoryRequest = null;
+  }
+}
+
+function closeDisplayNameEditor() {
+  state.displayNameEdit = null;
+  $('edit-display-name').close();
+  $('edit-display-name-form').reset();
+  $('edit-display-name-account').textContent = '';
+  $('display-name-error').textContent = '';
+  $('display-name-value').disabled = $('save-display-name').disabled = $('cancel-display-name').disabled = false;
+}
+
+function openDisplayNameEditor(button) {
+  if (!state.platformAdmin) return;
+  const cell = button.closest('[data-profile-user]');
+  state.displayNameEdit = { user: cell.dataset.profileUser, expected: cell.dataset.profileName ?? null };
+  $('edit-display-name-account').textContent = cell.querySelector('.count').textContent;
+  $('display-name-value').value = state.displayNameEdit.expected ?? '';
+  $('display-name-error').textContent = '';
+  $('display-name-notice').textContent = '';
+  $('edit-display-name').showModal();
+  $('display-name-value').focus();
+}
+
+async function saveDisplayName(event) {
+  event.preventDefault();
+  const edit = state.displayNameEdit;
+  if (!state.platformAdmin || !edit || $('save-display-name').disabled) return;
+  const name = $('display-name-value').value.trim();
+  $('display-name-value').disabled = $('save-display-name').disabled = $('cancel-display-name').disabled = true;
+  $('display-name-error').textContent = '';
+  try {
+    const { data, error } = await state.client.rpc('save_control_room_display_name', {
+      target_user: edit.user, new_display_name: name, expected_display_name: edit.expected,
+    });
+    if (state.displayNameEdit !== edit) return;
+    if (error) throw error;
+    for (const cell of $('access-directory').querySelectorAll('[data-profile-user]')) {
+      if (cell.dataset.profileUser !== edit.user) continue;
+      if (data === null) delete cell.dataset.profileName;
+      else cell.dataset.profileName = data;
+      const displayName = accessDisplayName(data);
+      cell.querySelector('[data-display-name]').textContent = displayName;
+      const row = cell.closest('tr');
+      const context = `${displayName} at ${row.cells[1].textContent}`;
+      row.querySelector('[data-membership-role]')?.setAttribute('aria-label', `Role for ${context}`);
+      row.querySelector('[data-membership-status]')?.setAttribute('aria-label', `Status for ${context}`);
+    }
+    closeDisplayNameEditor();
+    $('display-name-notice').textContent = data === null ? 'Display name cleared.' : 'Display name saved.';
+  } catch (error) {
+    if (state.displayNameEdit !== edit) return;
+    $('display-name-error').textContent = ['40001', '22023', '42501'].includes(error.code) ? error.message
+      : error.code === 'PGRST202' ? 'Display name editing is waiting for the TVTT Core migration.'
+      : 'Could not confirm the save. Try again.';
+  } finally {
+    if (state.displayNameEdit === edit) {
+      $('display-name-value').disabled = $('save-display-name').disabled = $('cancel-display-name').disabled = false;
+    }
+  }
+}
+
+async function saveAccessRow(button) {
+  if (!state.platformAdmin || button.disabled) return;
+  const row = button.closest('tr');
+  const role = row.querySelector('[data-membership-role]');
+  const status = row.querySelector('[data-membership-status]');
+  const message = row.querySelector('.access-row-status');
+  const { organization, user, updatedAt } = row.dataset;
+  button.disabled = role.disabled = status.disabled = true;
+  message.classList.remove('error');
+  message.textContent = 'Saving…';
+  let requiresRefresh = false;
+  try {
+    const { error } = await writeMembership({ organization, user, updatedAt }, role.value, status.value);
+    if (error) throw error;
+    requiresRefresh = true;
+    if (!row.isConnected) return;
+    const result = await readMembership(organization, user);
+    if (result.error || !result.data) {
+      message.textContent = 'Saved. Refresh to reload this row.';
+      return;
+    }
+    row.dataset.updatedAt = result.data.updated_at;
+    role.value = result.data.role;
+    status.value = result.data.status;
+    requiresRefresh = false;
+    message.textContent = 'Saved.';
+  } catch (error) {
+    requiresRefresh = !['22023', '42501', 'PGRST202'].includes(error.code);
+    message.classList.add('error');
+    message.textContent = requiresRefresh ? 'Refresh to reload this membership before saving again.' : membershipSaveError(error);
+    button.disabled = requiresRefresh;
+  } finally {
+    role.disabled = status.disabled = requiresRefresh;
   }
 }
 
@@ -502,6 +948,7 @@ const taskFields = [
   field('Priority', row => badge(row.priority)),
   field('Due', row => text(clock(row.due_at))),
 ];
+const taskFieldsFor = scope => [...taskFields, field('Event', row => eventButton(scope.eventById.get(row.event_id)))];
 
 function table(title, rows, fields, emptyMessage) {
   if (!rows.length) return `<p class="empty">${escape(emptyMessage)}</p>`;
@@ -526,7 +973,7 @@ function renderDashboard(scope) {
   };
   let columns = eventsTable(scope);
   if (state.queue === 'publications') columns = publishingTable(scope);
-  if (state.queue === 'tasks') columns = taskFields;
+  if (state.queue === 'tasks') columns = taskFieldsFor(scope);
   if (state.queue === 'scheduled') columns = [
     field('Event', row => eventButton(row.event)),
     field('Announcement', row => text(row.reason)),
@@ -574,7 +1021,7 @@ function recordList(scope) {
     case 'tasks': return {
       rows: scope.tasks, name: row => row.title, date: row => row.due_at, status: row => row.status,
       search: row => join(row.title, label(row.task_type), label(row.priority), scope.eventById.get(row.event_id)?.name),
-      columns: [...taskFields, field('Event', row => eventButton(scope.eventById.get(row.event_id)))],
+      columns: taskFieldsFor(scope),
     };
     default: {
       const status = row => row.activity_status || row.directory_status;
@@ -640,7 +1087,7 @@ function render() {
   $('controls').hidden = !state.data || state.screen === 'dashboard' || managing || managingAccess;
   $('records').hidden = !managing;
   $('results').hidden = managing || managingAccess;
-  $('membership-editor').hidden = !managingAccess;
+  $('access-management').hidden = !managingAccess;
   $('past-label').hidden = state.screen !== 'events';
   if (!state.data || managing || managingAccess) return;
   const scope = inClientScope(state.data, state.scope);
@@ -918,6 +1365,46 @@ function openManagement(table, id, mode, context = null) {
   } : {};
   void records.show(table, id ? { id } : undefined, context, '', entry);
   $('screen-title').focus();
+}
+
+function openRelatedRecord(table, { organizationId = state.scope, name = '', onCreated } = {}) {
+  const meta = recordTypes[table];
+  if (!state.platformAdmin || !meta || meta.readOnly) return;
+  const specialNames = { organizations: 'organization', event_publications: 'website destination' };
+  const recordName = specialNames[table] || meta.label.toLowerCase().replace(/s$/, '');
+  const dialog = document.createElement('dialog');
+  dialog.className = 'related-record-dialog';
+  dialog.setAttribute('aria-label', `Add new ${recordName}`);
+  dialog.innerHTML = `<header><h2>Add new ${escape(recordName)}</h2><button type="button">Close</button></header><div class="related-record-body"></div>`;
+  const editor = createRecordsWorkspace(dialog.querySelector('.related-record-body'), {
+    getClient: () => state.platformAdmin && state.client,
+    getScope: () => organizationId,
+    canDetach: () => false,
+    onChange: () => {},
+    onEventEdit: launchEventEditor,
+    onCreateRelated: openRelatedRecord,
+  });
+  function close(force = false) {
+    if (!force && !editor.canLeave()) return;
+    editor.reset();
+    relatedRecordEditors.delete(dialog);
+    dialog.close();
+    dialog.remove();
+  }
+  dialog.querySelector('button').addEventListener('click', () => close());
+  dialog.addEventListener('cancel', event => { event.preventDefault(); close(); });
+  relatedRecordEditors.set(dialog, close);
+  document.body.append(dialog);
+  dialog.showModal();
+  const initialValues = ['name', 'title'].includes(meta.title) ? { [meta.title]: name } : {};
+  void editor.show(table, undefined, null, '', {
+    mode: 'new', exit: () => close(true), label: recordName, organizationId, initialValues,
+    onCreated(row, displayName) {
+      close(true);
+      onCreated?.(row, displayName);
+      state.recordRefresh = refreshData();
+    },
+  });
 }
 
 function returnFromRecords() {
@@ -1391,16 +1878,103 @@ $('account').addEventListener('keydown', event => {
 });
 
 $('retry-auth').addEventListener('click', start);
-$('client-organization').addEventListener('change', renderClientOrganization);
+$('client-organization').addEventListener('change', () => {
+  resetContributorDraft();
+  renderClientOrganization();
+});
+$('contributor-draft').addEventListener('submit', submitContributorDraft);
+$('client-event-list').addEventListener('click', event => {
+  const confirm = event.target.closest('[data-client-confirm]');
+  const publish = event.target.closest('[data-client-publish]');
+  if (confirm || publish) {
+    const organization = state.clientOrganizations?.find(row => row.id === $('client-organization').value);
+    const eventId = confirm?.dataset.clientConfirm ?? publish.dataset.clientPublish;
+    const show = state.clientEvents.find(row => row.id === eventId);
+    if (!show || !clientEditorRoles.has(organization?.role) || $('submit-contributor-draft').disabled) return;
+    if (confirm) {
+      void confirmClientShow(organization, show);
+      return;
+    }
+    if (state.clientEdit) {
+      contributorDraftStatus('Save or cancel the draft edit before publishing.', true);
+      return;
+    }
+    const destinations = clientPublishDestinations(show.id);
+    if (!destinations.length) return;
+    state.clientPublish = { organization, event: show };
+    $('publish-client-show-name').textContent = show.name;
+    replaceOptions($('client-publish-website'), destinations.map(site => option(site.id, site.name)), '');
+    $('publish-client-show').showModal();
+    return;
+  }
+  const button = event.target.closest('[data-client-edit]');
+  const draft = button && state.clientEvents.find(row => row.id === button.dataset.clientEdit);
+  if (!draft || $('submit-contributor-draft').disabled) return;
+  resetContributorDraft();
+  state.clientEdit = draft;
+  $('client-draft-title').textContent = 'Edit event draft';
+  $('submit-contributor-draft').textContent = 'Save draft';
+  $('cancel-client-edit').hidden = false;
+  $('contributor-event-name').value = draft.name;
+  $('contributor-event-date').value = draft.event_date ?? '';
+  $('contributor-event-description').value = draft.short_description ?? '';
+  $('contributor-draft').hidden = false;
+  $('contributor-event-name').focus();
+});
+$('publish-client-show-form').addEventListener('submit', publishClientShow);
+$('cancel-client-publish').addEventListener('click', closeClientPublish);
+$('publish-client-show').addEventListener('cancel', event => {
+  event.preventDefault();
+  if (!$('cancel-client-publish').disabled) closeClientPublish();
+});
+$('cancel-client-edit').addEventListener('click', () => {
+  const previous = state.clientEdit?.id;
+  resetContributorDraft();
+  [...$('client-event-list').querySelectorAll('[data-client-edit]')].find(button => button.dataset.clientEdit === previous)?.focus();
+});
 $('membership-organization').addEventListener('change', resetMembershipEditor);
+$('add-membership-organization').addEventListener('click', () => openRelatedRecord('organizations', {
+  onCreated(row) {
+    const picker = $('membership-organization');
+    picker.add(option(row.id, row.name));
+    picker.value = row.id;
+    resetMembershipEditor();
+    picker.focus();
+  },
+}));
 $('membership-user').addEventListener('input', resetMembershipEditor);
 $('membership-editor').addEventListener('submit', event => {
   event.preventDefault();
   void lookupMembership();
 });
 $('save-membership').addEventListener('click', saveMembership);
+$('access-directory').addEventListener('change', event => {
+  const row = event.target.closest('tr');
+  const button = row?.querySelector('[data-save-membership]');
+  if (button) button.disabled = false;
+});
+$('access-directory').addEventListener('click', event => {
+  const rename = event.target.closest('[data-edit-display-name]');
+  if (rename) openDisplayNameEditor(rename);
+  const button = event.target.closest('[data-save-membership]');
+  if (button) void saveAccessRow(button);
+  const assign = event.target.closest('[data-assign-auth]');
+  if (!assign || !state.platformAdmin || $('membership-lookup-fields').disabled) return;
+  resetMembershipEditor();
+  $('membership-tools').open = true;
+  $('membership-user').value = assign.dataset.assignAuth;
+  $('membership-organization').value = '';
+  $('membership-organization').focus();
+});
+$('edit-display-name-form').addEventListener('submit', saveDisplayName);
+$('cancel-display-name').addEventListener('click', closeDisplayNameEditor);
+$('edit-display-name').addEventListener('cancel', event => {
+  event.preventDefault();
+  if (!$('cancel-display-name').disabled) closeDisplayNameEditor();
+});
 $('refresh').addEventListener('click', () => {
   if (state.screen === 'records') void records.reload();
+  else if (state.screen === 'access') void loadAccessDirectory();
   else void refreshData();
 });
 $('new-screen-record').addEventListener('click', () => openManagement(managedScreens[state.screen]?.[0], undefined, 'new'));
@@ -1413,6 +1987,14 @@ $('client').addEventListener('change', event => {
   render();
   renderAccount();
 });
+$('add-client-organization').addEventListener('click', () => openRelatedRecord('organizations', {
+  onCreated(row) {
+    if (row.organization_type === 'studio') return;
+    $('client').add(option(row.id, row.name));
+    $('client').value = row.id;
+    $('client').dispatchEvent(new Event('change'));
+  },
+}));
 $('navigation').addEventListener('click', event => {
   const button = event.target.closest('[data-screen]');
   if (!button) return;
@@ -1433,6 +2015,7 @@ $('navigation').addEventListener('click', event => {
   $('filter').replaceChildren();
   $('sort').replaceChildren();
   render();
+  if (state.screen === 'access') void loadAccessDirectory();
   $('screen-title').focus();
 });
 $('results').addEventListener('click', event => {

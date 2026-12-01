@@ -31,7 +31,10 @@ const hiddenReadFields = new Set(['id', 'created_by', 'updated_by', 'approved_by
   'resolved_by', 'performed_by', 'storage_path', 'record_id', 'record_key', 'legacy_id']);
 const themeFields = new Set(['theme_settings', 'display_settings']);
 const assetLinkFields = new Set(['external_url', 'thumbnail_url', 'preview_url', 'download_url']);
-const inlineTypes = new Set(['artists', 'venues', 'promoters', 'genres', 'sources', 'tours']);
+const canCreateReference = field => {
+  const target = recordTypes[field.ref];
+  return target && !target.readOnly && target.primary.length === 1 && target.primary[0] === 'id';
+};
 const archiveRestore = { events: 'pending', tours: 'pending', assets: 'needs_review',
   organizations: 'inactive', contacts: 'inactive', websites: 'development' };
 const relationsWithOneParent = {
@@ -95,7 +98,7 @@ function selectFields(meta) {
   return [...new Set([...meta.primary, ...meta.fields.map(field => field.key)])].join(',');
 }
 
-export function createRecordsWorkspace(root, { getClient, getScope, canDetach, onChange, onEventEdit }) {
+export function createRecordsWorkspace(root, { getClient, getScope, canDetach, onChange, onEventEdit, onCreateRelated }) {
   let table = 'events';
   let filter = null;
   let version = 0;
@@ -189,7 +192,7 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
       rows = loaded;
       references = new Map(choices);
       if (entry.mode === 'new') {
-        openForm(null);
+        openForm(null, false, entry.initialValues);
         return;
       }
       if (target) {
@@ -366,20 +369,36 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
         const choices = [...(references.get(field.ref) || [])]
           .filter(([id, name]) => id === value || name.toLowerCase().includes(needle))
           .sort((a, b) => a[1].localeCompare(b[1]));
-        select.replaceChildren(new Option(field.required ? 'Choose a record' : 'None', ''),
+        select.replaceChildren(new Option(choices.length ? (field.required ? 'Choose a record' : 'None') : 'No matching records', ''),
           ...choices.map(([id, name]) => new Option(name, id)));
         select.value = value || '';
       }
       populate(data[field.key]);
       search.addEventListener('input', () => populate(select.value));
-      if (inlineTypes.has(field.ref)) wireInlineCreate(form, field, search, populate);
+      const create = form.querySelector(`[data-create-reference="${field.key}"]`);
+      create?.addEventListener('click', () => {
+        if (saving) return;
+        const token = version;
+        const owner = form.elements.namedItem('organization_id')?.value || organization;
+        onCreateRelated(field.ref, {
+          organizationId: owner, name: search.value.trim(),
+          onCreated(row, label) {
+            if (token !== version) return;
+            references.get(field.ref).set(row.id, label);
+            search.value = '';
+            populate(row.id);
+            dirty = true;
+            select.focus();
+          },
+        });
+      });
     }
     const initial = new FormData(form);
     if (!original && form.elements.namedItem('slug')) {
       const slug = form.elements.namedItem('slug');
       const name = form.elements.namedItem(meta.title);
       let suggestion = '';
-      if (duplicate && name?.value) {
+      if ((duplicate || !slug.value) && name?.value) {
         suggestion = slugFor(name.value);
         slug.value = suggestion;
       }
@@ -405,10 +424,7 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
     if (field.type === 'relation') return `<div class="relation-field">
       <label>Search ${escape(titleFor(field.key).toLowerCase())}<input type="search" data-relation-search="${name}"></label>
       <label>${prompt}<select name="${name}"${required}></select></label>
-      ${inlineTypes.has(field.ref) ? `<details><summary>Create related record</summary>
-        <label>Name <input type="text" data-inline-name="${name}"></label>
-        <button type="button" data-inline-create="${name}">Create and select</button>
-        <small role="status"></small></details>` : ''}</div>`;
+      ${onCreateRelated && canCreateReference(field) ? `<button class="record-link" type="button" data-create-reference="${name}">Add new ${escape(field.ref === 'organizations' ? 'organization' : titleFor(field.key).toLowerCase())}</button>` : ''}</div>`;
     if (field.type === 'enum' || field.type === 'boolean') {
       const choices = field.type === 'boolean' ? [['true', 'Yes'], ['false', 'No']] : field.choices.map(value => [value, label(value)]);
       return `<label>${prompt}<select name="${name}"${required}><option value="">${field.required ? 'Choose' : 'Unknown / unset'}</option>
@@ -422,50 +438,6 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
       <input name="${name}" type="${relative ? 'text' : field.type === 'datetime' ? 'datetime-local' : field.type}"${required}
       value="${escape(displayed)}"${field.pattern ? ` pattern="${field.pattern}"` : ''}${field.min !== undefined ? ` min="${field.min}"` : ''}
       ${field.max !== undefined ? ` max="${field.max}"` : ''}${['number','time','datetime'].includes(field.type) ? ` step="${field.step || 'any'}"` : ''}></label>`;
-  }
-
-  function wireInlineCreate(form, field, search, populate) {
-    const button = form.querySelector(`[data-inline-create="${field.key}"]`);
-    const input = form.querySelector(`[data-inline-name="${field.key}"]`);
-    const feedback = button.nextElementSibling;
-    button.addEventListener('click', async () => {
-      if (saving) return;
-      const name = input.value.trim();
-      const slug = slugFor(name);
-      const ref = recordTypes[field.ref];
-      if (!name || (getField(ref, 'slug') && !slug)) {
-        feedback.textContent = 'Enter a name that can identify this record.';
-        return;
-      }
-      const token = version;
-      const data = { [ref.title]: name };
-      if (getField(ref, 'slug')) data.slug = slug;
-      saving = true;
-      const submit = form.querySelector('button[type="submit"]');
-      submit.disabled = true;
-      button.disabled = true;
-      feedback.textContent = 'Creating…';
-      try {
-        const result = await getClient().from(field.ref).insert(data).select(`id,${ref.title}`).maybeSingle();
-        if (result.error) throw result.error;
-        if (!result.data) throw new Error('The creation could not be confirmed. Reload the record list.');
-        if (token !== version) return;
-        references.get(field.ref).set(result.data.id, result.data[ref.title]);
-        search.value = '';
-        populate(result.data.id);
-        dirty = true;
-        feedback.textContent = 'Related record created and selected.';
-        button.closest('details').open = false;
-        form.elements.namedItem(field.key).focus();
-        onChange();
-      } catch (error) {
-        if (token === version) feedback.textContent = displayError(error);
-      } finally {
-        if (token === version) saving = false;
-        button.disabled = false;
-        submit.disabled = false;
-      }
-    });
   }
 
   function validate(fields, form, original, initial) {
@@ -559,6 +531,10 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
       if (error) throw error;
       if (!data) throw new Error('The record changed or is no longer accessible. Reload before saving again.');
       if (token !== version) return;
+      if (!original && entryPoint.onCreated) {
+        entryPoint.onCreated(data, recordName(data));
+        return;
+      }
       if (original) rows = rows.map(row => identity(meta, row) === identity(meta, original) ? data : row);
       else rows.push(data);
       openRecord(data, 'Saved to TVTT Core.');
