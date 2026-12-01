@@ -96,6 +96,10 @@ export function isPastRecord(table, row, workspace, now = new Date()) {
   });
 }
 
+export function isHistoricalRecord(table, row, workspace, now = new Date()) {
+  return (table === 'assets' && row.status === 'archived') || isPastRecord(table, row, workspace, now);
+}
+
 export function httpUrl(value) {
   try {
     const url = new URL(value);

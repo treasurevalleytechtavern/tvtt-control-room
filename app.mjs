@@ -1,6 +1,6 @@
 import { connect, isAdministrator, readWorkspace, readAccountMemberships, saveTicketLink, attachEventAsset,
   supportsRelationshipDetach, detachRecordRelationship, relationshipKeys, registerPrivateAsset, assetStoragePreview } from './core.mjs';
-import { buildWorkspace, inClientScope, dashboard, isPastRecord, label, clock, httpUrl, assetImageCandidates, assetLinkUrl, byDate } from './domain.mjs';
+import { buildWorkspace, inClientScope, dashboard, isHistoricalRecord, label, clock, httpUrl, assetImageCandidates, assetLinkUrl, byDate } from './domain.mjs';
 import { createRecordsWorkspace } from './records.mjs';
 import { createEventEditor } from './event-editor.mjs';
 import { recordTypes } from './record-fields.mjs';
@@ -36,7 +36,7 @@ const records = createRecordsWorkspace($('records'), {
   onChange: () => { state.recordRefresh = refreshData(); },
   onEventEdit: launchEventEditor,
   onCreateRelated: openRelatedRecord,
-  isPastRecord: (table, row, now) => isPastRecord(table, row, state.data, now),
+  isPastRecord: (table, row, now) => isHistoricalRecord(table, row, state.data, now),
 });
 const unifiedEditor = createEventEditor($('unified-event-editor'), {
   getClient: () => state.platformAdmin && state.client,
@@ -1061,7 +1061,7 @@ function renderList(scope) {
   const datedTable = datedScreens[state.screen];
   const includePast = $(state.screen === 'events' ? 'include-past' : 'include-past-items').checked;
   const now = new Date();
-  const rows = datedTable && !includePast ? records.filter(row => !isPastRecord(datedTable, row, scope, now)) : records;
+  const rows = datedTable && !includePast ? records.filter(row => !isHistoricalRecord(datedTable, row, scope, now)) : records;
   const filter = $('filter');
   const sort = $('sort');
   const statuses = [...new Set(rows.map(status).filter(Boolean))].sort();
@@ -1111,6 +1111,7 @@ function render() {
   $('access-management').hidden = !managingAccess;
   $('past-label').hidden = state.screen !== 'events';
   $('past-items-label').hidden = state.screen === 'events' || !datedScreens[state.screen];
+  $('past-items-caption').textContent = state.screen === 'media' ? 'Include past and archived items' : 'Include past items';
   if (!state.data || managing || managingAccess) return;
   const scope = inClientScope(state.data, state.scope);
   $('results').innerHTML = state.screen === 'dashboard' ? renderDashboard(scope) : renderList(scope);

@@ -218,10 +218,11 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
     dirty = false;
     const dated = ['events', 'tours', 'assets'].includes(table)
       || current().fields.some(field => ['event_id', 'tour_id', 'asset_id'].includes(field.key));
+    const pastLabel = table === 'assets' ? 'Include past and archived items' : 'Include past items';
     root.querySelector('#records-content').innerHTML = `
       <div class="controls record-list-controls">
         <label>Search <input id="record-search" type="search" value="${escape(needle)}"></label>
-        ${isPastRecord && dated ? `<label class="checkbox"><input type="checkbox" data-record-include-past${includePast ? ' checked' : ''}> Include past items</label>` : ''}
+        ${isPastRecord && dated ? `<label class="checkbox"><input type="checkbox" data-record-include-past${includePast ? ' checked' : ''}> ${pastLabel}</label>` : ''}
         ${current().readOnly ? '' : '<button type="button" data-record-action="new">New record</button>'}
       </div>
       ${message ? `<p class="save-status" role="status">${escape(message)}</p>` : ''}
