@@ -1,4 +1,5 @@
 import { recordTypes } from './record-fields.mjs';
+import { mountArtistDirectory } from './artist-directory.mjs';
 import { httpUrl, label } from './domain.mjs';
 import { detachRecordRelationship, relationshipKeys } from './core.mjs';
 
@@ -265,7 +266,18 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
       </div><p id="record-feedback" class="save-status" role="status">${escape(message)}</p>
       ${related[table] ? `<div class="record-related" aria-label="Related records">${related[table].map(key =>
         `<button type="button" data-record-action="related" data-related="${key}" data-record-key="${escape(identity(meta, row))}">${escape(recordTypes[key].label)}</button>`).join('')}</div>` : ''}
+      ${table === 'artists' ? `<details data-artist-directory class="record-fieldset">
+        <summary>TVTT Artist Directory</summary><p role="status" class="save-status"></p><div data-directory-tools></div>
+        </details>` : ''}
       <dl>${fields.map(field => `<dt>${escape(titleFor(field.key))}</dt><dd>${escape(showValue(field, row[field.key]))}</dd>`).join('')}</dl>`;
+    const directory = root.querySelector('[data-artist-directory]');
+    directory?.addEventListener('toggle', () => {
+      if (!directory.open || directory.dataset.loaded) return;
+      const client = getClient();
+      if (!client) return;
+      directory.dataset.loaded = 'true';
+      void mountArtistDirectory(directory, client, row.id);
+    });
   }
 
   function confirmDetach(row, fromDetails) {

@@ -34,6 +34,8 @@ PUBLIC_FILES = {
     "/core.mjs",
     "/domain.mjs",
     "/records.mjs",
+    "/artist-directory.mjs",
+    "/profile-template.mjs",
     "/record-fields.mjs",
     "/event-draft.mjs",
     "/event-editor.mjs",
