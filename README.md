@@ -2,7 +2,7 @@
 
 Centralized music and venue management platform powered by TVTT Core. Event management, artist registries, promotional tools, media management and multi-website publishing.
 
-Control Room is a local workspace for a TVTT Core administrator. It reads operational records and supports administrator edits. The original `tvtt-show-manager.html` and its workbook and JSON workflows remain available beside it.
+Control Room gives TVTT Core platform administrators an operations workspace and gives organization members a landing page for their assigned organizations. The original `tvtt-show-manager.html` and its workbook and JSON workflows remain available beside it.
 
 ## Start locally
 
@@ -14,7 +14,7 @@ On Windows, double-click `Start Control Room.cmd`. It uses the bundled Codex Pyt
 python serve.py
 ```
 
-Open [TVTT Control Room on localhost](http://127.0.0.1:46119/) and sign in with your TVTT Core project administrator email and password. These credentials belong to the project's Supabase Auth user. Sign out at the top right when finished. Stop the server with Ctrl+C. Keep the app served over HTTP locally so its JavaScript modules can load.
+Open [TVTT Control Room on localhost](http://127.0.0.1:46119/) and sign in with your TVTT Core Supabase Auth email and password. Sign out from the account menu when finished. Stop the server with Ctrl+C. Keep the app served over HTTP locally so its JavaScript modules can load.
 
 On first run, the server downloads the pinned Supabase browser SDK and verifies its SHA-256 checksum before saving it locally. Later starts use the verified local copy. The server listens only on loopback and serves only the application files. The browser SDK is licensed under MIT. [SDK license](vendor/LICENSE)
 
@@ -22,11 +22,17 @@ The app sends Auth and administrator-authorized record requests to TVTT Core and
 
 ## Use it from another computer
 
-Someone with access to the GitHub repository can clone it or download the source ZIP, configure the project URL and publishable key, and run a local copy. Each person signs in with their own TVTT Core account. The workspace requires an existing platform administrator account.
+Someone with access to the GitHub repository can clone it or download the source ZIP, configure the project URL and publishable key, and run a local copy. Each person signs in with their own TVTT Core account. The operations workspace requires platform administrator access. An organization landing page requires an active membership in an active organization.
 
 ## Prepare a hosted build
 
 See the [public release and hosting guide](PUBLIC-RELEASE.md) for the static build, custom domain, Auth settings, and staging checks.
+
+## Assign an organization membership
+
+Platform administrators can open **Access Management**, choose an organization, and paste the user's UUID from **Authentication → Users** in the TVTT Core Supabase dashboard. Look up the membership, choose a role and status, and save. The account must already exist in Supabase Auth. Set an existing membership to **Inactive** to revoke organization access. If someone else changed the membership, look it up again before saving.
+
+Apply the [membership editor migration](supabase/migrations/20261201000100_control_room_membership_editor.sql) as the `postgres` role in the TVTT Core SQL Editor before publishing this version. It adds the audited save function and uses existing organization and membership policies. Apply the [organization access migration](supabase/migrations/20261201000000_control_room_organization_access.sql) in environments that lack the client landing page endpoint. This workflow uses the browser publishable key and the administrator's signed-in session.
 
 ## Edit an event and connect a website
 

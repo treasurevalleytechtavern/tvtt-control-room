@@ -12,22 +12,23 @@ const text = value => escape(value || '—');
 const time = value => value?.slice(0, 5);
 const tableLimit = 50;
 const state = {
-  client: null, user: null, authorized: false, generation: 0, request: null, data: null,
-  administratorStatus: 'checking', memberships: null, organizationAccessFailed: false,
+  client: null, user: null, platformAdmin: false, generation: 0, request: null, data: null,
+  administratorStatus: 'checking', memberships: null, clientOrganizations: null, organizationAccessFailed: false,
   screen: 'dashboard', scope: '', queue: 'upcoming', limit: tableLimit,
   inspectedEvent: null, eventDraft: null,
   inspectedAsset: null, assetBaseUrls: {}, canDetachRelationships: false, returnScreen: null, returnEvent: null,
   recordRefresh: null, projectRef: '', eventSection: 'overview', assetReturnEvent: null, editorReturnEvent: null,
+  membershipLookup: null,
 };
 const records = createRecordsWorkspace($('records'), {
   getScope: () => state.scope,
-  getClient: () => state.authorized && state.client,
-  canDetach: () => state.authorized && state.canDetachRelationships,
+  getClient: () => state.platformAdmin && state.client,
+  canDetach: () => state.platformAdmin && state.canDetachRelationships,
   onChange: () => { state.recordRefresh = refreshData(); },
   onEventEdit: launchEventEditor,
 });
 const unifiedEditor = createEventEditor($('unified-event-editor'), {
-  getClient: () => state.authorized && state.client,
+  getClient: () => state.platformAdmin && state.client,
   getScope: () => state.scope,
   getSetupProjectRef: () => state.localSetup ? state.projectRef : null,
   onSaved: async id => {
@@ -72,6 +73,7 @@ const screenInfo = {
   tours: ['Tours', 'Tour dates and publication status.'],
   tasks: ['Tasks', 'Operational work and due dates.'],
   records: ['Manage records', 'Create and edit records and manage their related information across TVTT Core.'],
+  access: ['Access Management', 'Assign an existing Supabase account to an organization or update its membership.'],
 };
 const queueNames = {
   upcoming: 'Upcoming events', bookings: 'Pending bookings', scheduled: 'Scheduled announcements',
@@ -118,28 +120,32 @@ const administratorLabels = {
   checking: 'Checking access', verified: 'Verified platform administrator',
   denied: 'No platform administrator access', unavailable: 'Could not verify administrator access',
 };
+const organizationRole = role => role === 'admin' ? 'Organization administrator' : `Organization ${role}`;
 
 function renderAccount() {
   if (!state.user) return;
-  const scope = state.data?.organizationById.get(state.scope);
-  const role = state.authorized ? 'Platform administrator' : 'Signed-in user';
+  const clientOrganization = state.clientOrganizations?.find(row => row.id === $('client-organization').value);
+  const scope = state.platformAdmin ? state.data?.organizationById.get(state.scope) : clientOrganization;
+  const role = state.platformAdmin ? 'Platform administrator'
+    : clientOrganization ? organizationRole(clientOrganization.role) : 'Signed-in user';
   $('account-role').textContent = role;
-  $('account-scope').textContent = scope?.name || (state.authorized ? 'All Organizations' : 'No organization');
+  $('account-scope').textContent = scope?.name || (state.platformAdmin ? 'All Organizations' : 'No organization');
   $('account-summary').title = join(role, $('account-scope').textContent);
   $('account-email').textContent = state.user.email || state.user.phone || state.user.id;
   const adminStatus = $('account-admin-status');
+  $('account-admin').hidden = state.administratorStatus === 'denied';
   adminStatus.textContent = administratorLabels[state.administratorStatus];
   adminStatus.classList.toggle('good', state.administratorStatus === 'verified');
   adminStatus.classList.toggle('warn', state.administratorStatus === 'unavailable');
   adminStatus.classList.toggle('bad', state.administratorStatus === 'denied');
 
-  const organizations = state.authorized ? [...(state.data?.organizations || [])] : [];
+  const organizations = [...(state.platformAdmin ? state.data?.organizations ?? [] : state.clientOrganizations ?? [])];
   organizations.sort((a, b) => a.name.localeCompare(b.name));
   const items = organizations.map(organization => {
     const membership = state.memberships?.get(organization.id);
     const item = document.createElement('li');
     item.className = 'account-organization';
-    if (organization.id === state.scope) item.setAttribute('aria-current', 'true');
+    if (organization.id === scope?.id) item.setAttribute('aria-current', 'true');
     const name = document.createElement('strong');
     name.textContent = organization.name;
     const metadata = document.createElement('span');
@@ -148,27 +154,36 @@ function renderAccount() {
       ? 'Self-service' : organization.management_mode && label(organization.management_mode);
     const membershipRole = membership?.role
       ? `${label(membership.role)} membership${membership.status === 'inactive' ? ' (inactive)' : ''}` : '';
-    metadata.textContent = join(mode, membershipRole,
-      organization.status !== 'active' && label(organization.status));
+    metadata.textContent = state.platformAdmin
+      ? join(mode, membershipRole, organization.status !== 'active' && label(organization.status))
+      : organizationRole(organization.role);
     item.append(name, metadata);
     return item;
   });
   $('account-organizations').replaceChildren(...items);
   const accessStatus = $('account-access-status');
-  if (!state.authorized) {
-    if (state.administratorStatus === 'denied') accessStatus.textContent = 'Administrator access is required in Control Room.';
-    else if (state.administratorStatus === 'unavailable') accessStatus.textContent = 'Organization access could not be verified.';
-    else accessStatus.textContent = 'Waiting for administrator access verification.';
+  if (!state.platformAdmin) {
+    if (state.organizationAccessFailed || state.administratorStatus === 'unavailable') accessStatus.textContent = 'Organization access could not be verified.';
+    else if (state.clientOrganizations === null) accessStatus.textContent = 'Checking organization access…';
+    else accessStatus.textContent = organizations.length ? '' : 'No active organization access.';
   } else if (!state.data) {
     accessStatus.textContent = state.organizationAccessFailed
       ? 'Could not load organization access.' : 'Loading organizations…';
   } else {
     accessStatus.textContent = organizations.length ? 'Access through your platform administrator role.' : 'No organizations found.';
   }
-  accessStatus.hidden = false;
+  accessStatus.hidden = !accessStatus.textContent;
   const membershipStatus = $('account-membership-status');
-  membershipStatus.hidden = !(state.authorized && state.data && state.memberships === null);
+  membershipStatus.hidden = !(state.platformAdmin && state.data && state.memberships === null);
   membershipStatus.textContent = membershipStatus.hidden ? '' : 'Membership roles could not be loaded.';
+}
+
+function renderClientOrganization() {
+  const organization = state.clientOrganizations?.find(row => row.id === $('client-organization').value);
+  if (!organization) return;
+  $('client-title').textContent = organization.name;
+  $('client-role').textContent = organizationRole(organization.role);
+  renderAccount();
 }
 
 function clearWorkspace() {
@@ -178,6 +193,7 @@ function clearWorkspace() {
   state.data = null;
   state.administratorStatus = 'checking';
   state.memberships = null;
+  state.clientOrganizations = null;
   state.organizationAccessFailed = false;
   state.scope = '';
   state.queue = 'upcoming';
@@ -203,6 +219,14 @@ function clearWorkspace() {
   $('account-email').textContent = '';
   $('account-organizations').replaceChildren();
   $('account-membership-status').hidden = true;
+  $('client-organization').replaceChildren();
+  $('client-title').textContent = '';
+  $('client-role').textContent = '';
+  $('client-status').textContent = '';
+  $('client-status').hidden = true;
+  $('membership-editor').reset();
+  replaceOptions($('membership-organization'), [option('', 'Choose an organization')], '');
+  resetMembershipEditor();
   $('client').replaceChildren(option('', 'All clients'));
   $('search').value = '';
   $('filter').replaceChildren();
@@ -212,9 +236,12 @@ function clearWorkspace() {
   records.reset();
 }
 
-function authScreen(message, { form = false, retry = false, error = false, account = false } = {}) {
+function authScreen(message, { form = false, retry = false, error = false, account = false, heading } = {}) {
   $('workspace').hidden = true;
+  $('client-workspace').hidden = true;
   $('gate').hidden = false;
+  $('gate-copy').hidden = account;
+  $('access-heading').textContent = heading ?? (account ? 'Checking your access' : 'Sign in to Control Room');
   $('account').hidden = !account;
   $('user-login').hidden = Boolean(state.user);
   $('sign-in').hidden = !form;
@@ -226,37 +253,60 @@ function authScreen(message, { form = false, retry = false, error = false, accou
 
 async function applySession(session, force = false) {
   const user = session?.user || null;
-  if (!force && state.user && state.user.id === user?.id && state.authorized) {
+  if (!force && state.user && state.user.id === user?.id && state.platformAdmin) {
     state.user = user;
     renderAccount();
     return;
   }
+  const sameUser = Boolean(user && state.user?.id === user.id);
+  const previousOrganization = sameUser ? $('client-organization').value : '';
   const generation = ++state.generation;
   clearWorkspace();
   state.user = user;
-  state.authorized = false;
+  state.platformAdmin = false;
   if (!user) {
     authScreen('Use your existing TVTT Core account.', { form: true });
     return;
   }
-  authScreen('Checking administrator access…', { account: true });
+  authScreen('Checking your Control Room access…', { account: true });
   try {
     const allowed = await isAdministrator(state.client, user.id);
     if (generation !== state.generation) return;
     if (!allowed) {
       state.administratorStatus = 'denied';
-      authScreen('This account does not have TVTT Core administrator access.', { error: true, account: true });
+      const { data, error } = await state.client.rpc('my_control_room_organizations');
+      if (generation !== state.generation) return;
+      if (error?.code === 'PGRST202') {
+        state.organizationAccessFailed = true;
+        authScreen('You’re signed in. Contact Cambria if you need help accessing your organization.',
+          { account: true, retry: true, heading: 'Organization access pending' });
+        return;
+      }
+      if (error || !Array.isArray(data)) throw new Error('We couldn’t check your organization access. Please try again.');
+      state.clientOrganizations = data;
+      if (!data.length) {
+        authScreen('You’re signed in, but this account has no active organization access. Contact Cambria if you’re expecting access.',
+          { account: true, retry: true, heading: 'Organization access pending' });
+        return;
+      }
+      replaceOptions($('client-organization'), data.map(row => option(row.id, row.name)), previousOrganization);
+      $('client-switcher').hidden = data.length === 1;
+      $('gate').hidden = true;
+      $('client-workspace').hidden = false;
+      renderClientOrganization();
+      if (!previousOrganization) $('client-title').focus();
       return;
     }
-    state.authorized = true;
+    state.platformAdmin = true;
     state.administratorStatus = 'verified';
     $('gate').hidden = true;
     $('workspace').hidden = false;
     await refreshData();
   } catch (error) {
     if (generation !== state.generation) return;
-    state.administratorStatus = 'unavailable';
-    authScreen(error.message, { error: true, retry: true, account: true });
+    if (state.administratorStatus === 'checking') state.administratorStatus = 'unavailable';
+    else state.organizationAccessFailed = true;
+    authScreen(error.message, { error: true, retry: true, account: true, heading: 'Access check unavailable' });
   }
 }
 
@@ -291,8 +341,89 @@ function workspaceStatus(message, error = false) {
   $('workspace-status').classList.toggle('error', error);
 }
 
+function membershipMessage(message, error = false) {
+  $('membership-status').textContent = message;
+  $('membership-status').classList.toggle('error', error);
+}
+
+function setMembershipBusy(busy) {
+  $('membership-lookup-fields').disabled = busy;
+  $('lookup-membership').disabled = busy;
+  $('membership-edit-fields').disabled = busy;
+}
+
+function resetMembershipEditor() {
+  state.membershipLookup = null;
+  setMembershipBusy(false);
+  $('membership-edit-fields').hidden = true;
+  membershipMessage('');
+}
+
+async function lookupMembership(saved = false) {
+  if (!state.platformAdmin || !$('membership-editor').reportValidity()) return;
+  const organization = $('membership-organization').value;
+  const user = $('membership-user').value.toLowerCase();
+  resetMembershipEditor();
+  if (user === state.user.id) {
+    membershipMessage('You cannot edit your own membership.', true);
+    return;
+  }
+  const lookup = { organization, user, updatedAt: null };
+  state.membershipLookup = lookup;
+  setMembershipBusy(true);
+  membershipMessage('Looking up membership…');
+  try {
+    const { data, error } = await state.client.from('organization_memberships').select('role,status,updated_at')
+      .eq('organization_id', organization).eq('user_id', user).maybeSingle();
+    if (state.membershipLookup !== lookup) return;
+    if (error) throw error;
+    lookup.updatedAt = data?.updated_at ?? null;
+    $('membership-role').value = data?.role ?? 'viewer';
+    $('membership-state').value = data?.status ?? 'active';
+    $('membership-edit-fields').hidden = false;
+    membershipMessage(saved ? 'Membership saved.' : data ? 'Membership found.' : 'No membership found. Save to assign this existing Auth account.');
+  } catch {
+    if (state.membershipLookup === lookup) membershipMessage(saved
+      ? 'Membership saved, but it could not be reloaded. Look it up again before editing.'
+      : 'Could not look up membership. Try again.', true);
+  } finally {
+    if (state.membershipLookup === lookup) setMembershipBusy(false);
+  }
+}
+
+async function saveMembership() {
+  const lookup = state.membershipLookup;
+  if (!state.platformAdmin || !lookup || $('membership-edit-fields').hidden || $('membership-edit-fields').disabled) return;
+  setMembershipBusy(true);
+  membershipMessage('Saving membership…');
+  try {
+    const { error } = await state.client.rpc('save_control_room_membership', {
+      target_organization: lookup.organization,
+      target_user: lookup.user,
+      membership_role: $('membership-role').value,
+      membership_status: $('membership-state').value,
+      expected_updated_at: lookup.updatedAt,
+    });
+    if (state.membershipLookup !== lookup) return;
+    if (error) throw error;
+    setMembershipBusy(false);
+    await lookupMembership(true);
+  } catch (error) {
+    if (state.membershipLookup !== lookup) return;
+    const message = ['22023', '40001', '42501'].includes(error.code) ? error.message
+      : error.code === 'PGRST202' ? 'Membership editing is waiting for the TVTT Core database migration.'
+      : 'Could not confirm the save. Look up the membership again before retrying.';
+    if (!['22023', '42501', 'PGRST202'].includes(error.code)) {
+      $('membership-edit-fields').hidden = true;
+    }
+    membershipMessage(message, true);
+  } finally {
+    if (state.membershipLookup === lookup) setMembershipBusy(false);
+  }
+}
+
 async function refreshData() {
-  if (!state.authorized) return;
+  if (!state.platformAdmin) return;
   state.request?.abort();
   const controller = new AbortController();
   state.request = controller;
@@ -315,6 +446,12 @@ async function refreshData() {
     replaceOptions($('client'), [option('', 'All clients'), ...clients.map(row =>
       option(row.id, row.status === 'active' ? row.name : join(row.name, label(row.status))))], state.scope);
     state.scope = $('client').value;
+    const organizationPicker = $('membership-organization');
+    const selectedOrganization = organizationPicker.value;
+    const accessOrganizations = [...state.data.organizations].sort((a, b) => a.name.localeCompare(b.name));
+    replaceOptions(organizationPicker, [option('', 'Choose an organization'), ...accessOrganizations.map(row =>
+      option(row.id, join(row.name, label(row.management_mode), row.status !== 'active' && label(row.status))))], selectedOrganization);
+    if (organizationPicker.value !== selectedOrganization) resetMembershipEditor();
     workspaceStatus('');
     render();
     renderAccount();
@@ -491,7 +628,8 @@ function render() {
     else button.removeAttribute('aria-current');
   }
   const managing = state.screen === 'records';
-  $('client').disabled = !state.data || managing;
+  const managingAccess = state.screen === 'access';
+  $('client').disabled = !state.data || managing || managingAccess;
   const managed = managedScreens[state.screen];
   $('new-screen-record').hidden = !managed;
   if (managed) $('new-screen-record').textContent = `New ${managed[1]}`;
@@ -499,11 +637,12 @@ function render() {
   if (managing && state.returnScreen) {
     $('back-to-screen').textContent = state.returnEvent ? 'Back to event' : `Back to ${screenInfo[state.returnScreen][0]}`;
   }
-  $('controls').hidden = !state.data || state.screen === 'dashboard' || managing;
+  $('controls').hidden = !state.data || state.screen === 'dashboard' || managing || managingAccess;
   $('records').hidden = !managing;
-  $('results').hidden = managing;
+  $('results').hidden = managing || managingAccess;
+  $('membership-editor').hidden = !managingAccess;
   $('past-label').hidden = state.screen !== 'events';
-  if (!state.data || managing) return;
+  if (!state.data || managing || managingAccess) return;
   const scope = inClientScope(state.data, state.scope);
   $('results').innerHTML = state.screen === 'dashboard' ? renderDashboard(scope) : renderList(scope);
 }
@@ -520,13 +659,13 @@ function detailList(title, items, actions = '', actionsFirst = false) {
 }
 
 function eventEditButton(table, name, recordId) {
-  if (!state.authorized) return '';
+  if (!state.platformAdmin) return '';
   return ` <button type="button" class="${recordId ? 'record-link' : ''}" data-event-editor="${table}"
     ${recordId ? `data-editor-id="${escape(recordId)}" aria-label="Edit ${escape(name)}"` : ''}>${recordId ? 'Edit' : escape(name)}</button>`;
 }
 
 function eventDetachButton(table, id, name) {
-  if (!state.authorized || !state.canDetachRelationships) return '';
+  if (!state.platformAdmin || !state.canDetachRelationships) return '';
   return ` <button type="button" class="record-link" data-detach-relationship="${table}"
     data-related-id="${escape(id)}" aria-label="Remove ${escape(name)} from event">Remove from event</button>`;
 }
@@ -538,7 +677,7 @@ function assetCard(asset, association) {
   return `<div class="asset-card" data-preview-asset="${escape(asset.id)}">
     <a class="asset-preview" target="_blank" rel="noopener noreferrer" hidden><img width="74" height="99" loading="lazy" referrerpolicy="no-referrer" alt="${escape(asset.alt_text || asset.title)}"></a>
     <div><strong>${text(asset.title)}</strong> <span class="count">${text(description)}</span>
-      ${association && state.authorized ? `<div class="actions">
+      ${association && state.platformAdmin ? `<div class="actions">
         <button type="button" class="record-link" data-view-asset="${escape(asset.id)}">View asset</button>
         ${eventDetachButton('event_assets', asset.id, asset.title)}
       </div>` : ''}</div>
@@ -615,8 +754,8 @@ function openEvent(id, message = '', section = state.inspectedEvent === id ? sta
   state.assetReturnEvent = null;
   state.eventDraft = null;
   $('event-tabs').hidden = false;
-  $('edit-event').hidden = !state.authorized;
-  $('manage-inspected').hidden = !state.authorized;
+  $('edit-event').hidden = !state.platformAdmin;
+  $('manage-inspected').hidden = !state.platformAdmin;
   const venue = data.venueById.get(event.venue_id);
   const timezone = event.timezone || venue?.timezone || undefined;
   $('inspector-title').textContent = event.name;
@@ -635,7 +774,7 @@ function openEvent(id, message = '', section = state.inspectedEvent === id ? sta
       const summary = join(link(row.url, name) || text(name), escape(label(row.status)), row.is_public ? 'Public' : 'Private',
         row.sale_start_at && escape(`Sale starts ${clock(row.sale_start_at, timezone)}`),
         row.sale_end_at && escape(`Sale ends ${clock(row.sale_end_at, timezone)}`));
-      const edit = state.authorized ? ` <button class="record-link" type="button" data-ticket="${escape(row.id)}"
+      const edit = state.platformAdmin ? ` <button class="record-link" type="button" data-ticket="${escape(row.id)}"
         aria-label="Edit ticket link ${index + 1}">Edit</button>` : '';
       return summary + edit;
     });
@@ -676,11 +815,11 @@ function openEvent(id, message = '', section = state.inspectedEvent === id ? sta
     + detailList('Genres', genres, `<div class="detail-actions">${eventEditButton('event_genres', 'Add genre')}</div>`, true)
     + detailList('Promoters', promoters, `<div class="detail-actions">${eventEditButton('event_promoters', 'Add promoter')}</div>`, true)
     + detailList('Tours', tours, `<div class="detail-actions">${eventEditButton('event_tours', 'Add tour')}</div>`, true);
-  const ticketPanel = detailList('Tickets', tickets, state.authorized
+  const ticketPanel = detailList('Tickets', tickets, state.platformAdmin
     ? '<div class="detail-actions"><button id="add-ticket" type="button">Add ticket link</button></div>' : '', true);
   const publishingPanel = detailList('Website destinations', publications,
     `<div class="detail-actions">${eventEditButton('event_publications', 'Add website destination')}</div>`, true);
-  const mediaPanel = detailList('Promotional assets', assets, state.authorized
+  const mediaPanel = detailList('Promotional assets', assets, state.platformAdmin
     ? `<div class="actions detail-actions">
         <button id="upload-asset" type="button" class="primary">Upload asset</button>
         <button id="attach-asset" type="button">Attach existing</button>
@@ -704,7 +843,7 @@ function openAsset(id, returnEvent = null) {
   state.assetReturnEvent = returnEvent;
   $('event-tabs').hidden = true;
   $('edit-event').hidden = true;
-  $('manage-inspected').hidden = !state.authorized;
+  $('manage-inspected').hidden = !state.platformAdmin;
   $('inspector-title').textContent = asset.title;
   $('inspector-subtitle').textContent = join(label(asset.asset_type), label(asset.publication_status));
   const linked = (state.data.eventsByAsset.get(id) || []).map(row => eventButton(state.data.eventById.get(row.event_id)));
@@ -760,7 +899,7 @@ async function showAssetFile(button, copy = false) {
 }
 
 function openManagement(table, id, mode, context = null) {
-  if (!state.authorized) return;
+  if (!state.platformAdmin) return;
   if (table === 'events' && (mode === 'new' || mode === 'edit')) {
     launchEventEditor(id);
     return;
@@ -801,7 +940,7 @@ function returnFromRecords() {
 }
 
 function launchEventEditor(id, action) {
-  if (!state.authorized) return;
+  if (!state.platformAdmin) return;
   const inspector = $('inspector');
   if (inspector.open && !canLeaveEventEdit()) return;
   state.editorReturnEvent = inspector.open && state.inspectedEvent === id ? id : null;
@@ -847,7 +986,7 @@ const ticketStatuses = ['available', 'coming_soon', 'sold_out', 'sales_ended', '
 
 function beginTicketEdit(ticketId) {
   const event = state.data?.eventById.get(state.inspectedEvent);
-  if (!event || !state.authorized) return;
+  if (!event || !state.platformAdmin) return;
   const links = state.data.ticketsByEvent.get(event.id) || [];
   const ticket = ticketId ? links.find(row => row.id === ticketId) :
     { id: crypto.randomUUID(), updated_at: null, status: 'available', is_public: false };
@@ -880,7 +1019,7 @@ function beginTicketEdit(ticketId) {
   });
   form.addEventListener('submit', async submission => {
     submission.preventDefault();
-    if (state.eventDraft !== draft || draft.saving || !state.authorized) return;
+    if (state.eventDraft !== draft || draft.saving || !state.platformAdmin) return;
     const values = new FormData(form);
     const url = httpUrl(values.get('url').trim());
     if (!url) {
@@ -934,7 +1073,7 @@ const detachMigrationPath = './supabase/proposals/001_detach_relationship.sql';
 
 async function showAttachmentSetup() {
   const eventId = state.inspectedEvent;
-  if (!eventId || !state.authorized || state.canDetachRelationships) return;
+  if (!eventId || !state.platformAdmin || state.canDetachRelationships) return;
   $('event-tabs').hidden = true;
   $('edit-event').hidden = true;
   $('manage-inspected').hidden = true;
@@ -966,7 +1105,7 @@ async function showAttachmentSetup() {
   const source = $('detach-sql-source');
   const check = $('check-detach-setup');
   function isHere() {
-    return status.isConnected && $('inspector').open && state.authorized && state.inspectedEvent === eventId;
+    return status.isConnected && $('inspector').open && state.platformAdmin && state.inspectedEvent === eventId;
   }
   $('cancel-detach-setup').addEventListener('click', () => {
     openEvent(eventId, '', 'media');
@@ -1016,7 +1155,7 @@ async function showAttachmentSetup() {
 }
 
 function beginEventDetach(table, linkedId) {
-  if (!state.authorized || !state.canDetachRelationships || !Object.hasOwn(eventRelationships, table)) return;
+  if (!state.platformAdmin || !state.canDetachRelationships || !Object.hasOwn(eventRelationships, table)) return;
   const [group, index] = eventRelationships[table];
   const [, relatedKey] = relationshipKeys[table];
   const event = state.data?.eventById.get(state.inspectedEvent);
@@ -1046,7 +1185,7 @@ function beginEventDetach(table, linkedId) {
   $('cancel-detach').focus();
   $('event-detach').addEventListener('submit', async submission => {
     submission.preventDefault();
-    if (state.eventDraft !== draft || draft.saving || !state.authorized) return;
+    if (state.eventDraft !== draft || draft.saving || !state.platformAdmin) return;
     await saveInspectorDraft(submission.currentTarget, draft, async () => {
       await detachRecordRelationship(state.client, table, row);
       if (state.eventDraft !== draft) return;
@@ -1065,7 +1204,7 @@ const mediaFileTypes = {
 
 function beginAssetEdit(action) {
   const event = state.data?.eventById.get(state.inspectedEvent);
-  if (!event || !state.authorized) return;
+  if (!event || !state.platformAdmin) return;
   const uploads = action === 'upload-asset';
   const draft = { event, dirty: false, saving: false, upload: null };
   state.eventDraft = draft;
@@ -1098,7 +1237,7 @@ function beginAssetEdit(action) {
   });
   form.addEventListener('submit', async submission => {
     submission.preventDefault();
-    if (state.eventDraft !== draft || draft.saving || !state.authorized) return;
+    if (state.eventDraft !== draft || draft.saving || !state.platformAdmin) return;
     const values = new FormData(form);
     if (uploads && !draft.upload) {
       const file = values.get('file');
@@ -1226,8 +1365,11 @@ $('sign-out').addEventListener('click', async event => {
     await applySession(null);
     $('email').focus();
   } catch {
-    if (state.authorized) workspaceStatus('Sign-out failed. Try again.', true);
-    else authScreen('Sign-out failed. Try again.', { error: true, account: true });
+    if (state.platformAdmin) workspaceStatus('Sign-out failed. Try again.', true);
+    else if (!$('client-workspace').hidden) {
+      $('client-status').textContent = 'Sign-out failed. Try again.';
+      $('client-status').hidden = false;
+    } else authScreen('Sign-out failed. Try again.', { error: true, account: true, heading: 'Account access' });
   } finally {
     button.disabled = false;
   }
@@ -1249,6 +1391,14 @@ $('account').addEventListener('keydown', event => {
 });
 
 $('retry-auth').addEventListener('click', start);
+$('client-organization').addEventListener('change', renderClientOrganization);
+$('membership-organization').addEventListener('change', resetMembershipEditor);
+$('membership-user').addEventListener('input', resetMembershipEditor);
+$('membership-editor').addEventListener('submit', event => {
+  event.preventDefault();
+  void lookupMembership();
+});
+$('save-membership').addEventListener('click', saveMembership);
 $('refresh').addEventListener('click', () => {
   if (state.screen === 'records') void records.reload();
   else void refreshData();

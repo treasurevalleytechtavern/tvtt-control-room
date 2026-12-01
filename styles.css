@@ -157,6 +157,17 @@ td:first-child { min-width: 9rem; }
 .gate-card, .script-notice { border: 1px solid var(--active-line); border-radius: var(--radius); padding: clamp(1rem, 3vw, 1.75rem); background: #070707ed; box-shadow: 0 0 32px #63e0e514; }
 .gate-card h2 { font: 400 2rem/1 var(--display-font); }
 .script-notice { width: min(26rem, calc(100% - 2rem)); margin: 1rem auto; }
+.client-workspace { width: min(38rem, calc(100% - 2rem)); margin: clamp(2.5rem, 12vh, 8rem) auto; }
+.client-workspace h1 { margin: .3rem 0 .9rem; overflow-wrap: anywhere; }
+#client-switcher { display: grid; gap: .3rem; margin-bottom: .9rem; }
+.client-workspace select { min-width: 0; width: 100%; }
+.client-workspace .error { margin-top: .75rem; }
+.membership-editor { max-width: 42rem; }
+.membership-editor .event-fields { margin-top: .5rem; }
+.membership-editor .event-fields label { min-width: 0; }
+.membership-editor .event-fields > div { display: grid; gap: .3rem; min-width: 0; }
+.membership-editor .event-fields button { grid-column: 1 / -1; justify-self: start; }
+.membership-editor [role="status"]:not(:empty) { margin-top: .75rem; }
 .site-footer {
   position: sticky; bottom: 0; z-index: 4;
   display: flex; flex-wrap: wrap; justify-content: space-between; gap: .2rem 1rem;

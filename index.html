@@ -28,7 +28,7 @@
               <div><span class="count">Signed-in account</span><strong id="account-email"></strong></div>
               <button id="sign-out" type="button">Sign out</button>
             </div>
-            <div class="account-admin">
+            <div id="account-admin" class="account-admin">
               <span class="count">Administrator status</span>
               <span id="account-admin-status" class="badge"></span>
             </div>
@@ -53,10 +53,10 @@
       <section id="gate" class="gate" aria-labelledby="gate-title">
         <div class="gate-intro">
           <h1 id="gate-title">Control <span>Room</span></h1>
-          <p>Sign in to manage the events on your website.</p>
+          <p id="gate-copy">Sign in to manage the events on your website.</p>
         </div>
         <div class="gate-card">
-          <h2>Administrator sign-in</h2>
+          <h2 id="access-heading">Sign in to Control Room</h2>
           <p id="auth-status" role="status" aria-live="polite">Connecting to TVTT Core…</p>
           <form id="sign-in" hidden>
             <label for="email">Email</label>
@@ -65,8 +65,19 @@
             <input id="password" name="password" type="password" autocomplete="current-password" required>
             <button class="primary" type="submit">Sign in</button>
           </form>
-          <button id="retry-auth" type="button" hidden>Retry connection</button>
+          <button id="retry-auth" type="button" hidden>Check again</button>
         </div>
+      </section>
+
+      <section id="client-workspace" class="gate-card client-workspace" aria-labelledby="client-title" hidden>
+        <p class="count">Organization workspace</p>
+        <h1 id="client-title" tabindex="-1"></h1>
+        <div id="client-switcher" hidden>
+          <label for="client-organization">Organization</label>
+          <select id="client-organization"></select>
+        </div>
+        <p id="client-role" class="badge"></p>
+        <p id="client-status" class="error" role="status" hidden></p>
       </section>
 
       <div id="workspace" class="workspace" hidden>
@@ -86,6 +97,7 @@
             <button type="button" data-screen="tours">Tours</button>
             <button type="button" data-screen="tasks">Tasks</button>
             <button type="button" data-screen="records">Manage records</button>
+            <button type="button" data-screen="access">Access Management</button>
           </nav>
         </aside>
 
@@ -107,6 +119,40 @@
           </div>
           <div id="results"></div>
           <div id="records" hidden></div>
+          <form id="membership-editor" class="gate-card membership-editor" hidden>
+            <fieldset id="membership-lookup-fields" class="event-fields">
+              <div>
+                <label for="membership-organization">Organization</label>
+                <select id="membership-organization" required><option value="">Choose an organization</option></select>
+              </div>
+              <label for="membership-user">Supabase Auth user UUID
+                <input id="membership-user" type="text" autocomplete="off" spellcheck="false" required
+                  pattern="[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}">
+              </label>
+            </fieldset>
+            <button id="lookup-membership" type="submit">Look up membership</button>
+            <p id="membership-status" class="count" role="status"></p>
+            <fieldset id="membership-edit-fields" class="event-fields" hidden>
+              <div>
+                <label for="membership-role">Organization role</label>
+                <select id="membership-role" required>
+                  <option value="owner">Owner</option>
+                  <option value="admin">Organization administrator</option>
+                  <option value="editor">Editor</option>
+                  <option value="contributor">Contributor</option>
+                  <option value="viewer" selected>Viewer</option>
+                </select>
+              </div>
+              <div>
+                <label for="membership-state">Membership status</label>
+                <select id="membership-state" required>
+                  <option value="active">Active</option>
+                  <option value="inactive">Inactive</option>
+                </select>
+              </div>
+              <button id="save-membership" class="primary" type="button">Save membership</button>
+            </fieldset>
+          </form>
         </section>
       </div>
     </main>
