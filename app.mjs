@@ -59,6 +59,7 @@ const unifiedEditor = createEventEditor($('unified-event-editor'), {
 });
 const managedScreens = {
   events: ['events', 'event'], publishing: ['event_publications', 'website destination'],
+  websites: ['websites', 'website'],
   media: ['assets', 'asset record'], artists: ['artists', 'artist'], venues: ['venues', 'venue'],
   promoters: ['promoters', 'promoter'], tours: ['tours', 'tour'], tasks: ['tasks', 'task'],
 };
@@ -78,6 +79,7 @@ const screenInfo = {
   dashboard: ['Dashboard', 'Booking, promotion, and publishing queues.'],
   events: ['Events', 'Booking status, lineups, tickets, and website destinations.'],
   publishing: ['Publishing', 'Website destinations and approval status for each event.'],
+  websites: ['Websites', 'View and manage client websites and publishing settings.'],
   media: ['Media', 'Promotional assets and street-team download status.'],
   artists: ['Artists', 'Shared artist registry across all clients.'],
   venues: ['Venues', 'Shared venue registry across all clients.'],
@@ -494,6 +496,7 @@ function clearWorkspace() {
   $('sort').replaceChildren();
   $('include-past').checked = false;
   $('include-past-items').checked = false;
+  $('include-inactive-sites').checked = false;
   $('workspace-status').hidden = true;
   records.reset();
 }
@@ -1015,6 +1018,17 @@ function recordList(scope) {
       status: row => row.status, name: row => row.title_override || scope.eventById.get(row.event_id)?.name || '',
       search: row => join(row.title_override, scope.eventById.get(row.event_id)?.name, scope.websiteById.get(row.website_id)?.name),
     };
+    case 'websites': return {
+      rows: scope.websites.filter(row => row.status === 'active' || $('include-inactive-sites').checked),
+      status: row => row.status,
+      search: row => join(row.name, scope.organizationById.get(row.organization_id)?.name, row.slug, row.website_url),
+      columns: [
+        field('Website', row => manageButton('websites', row, row.name)),
+        field('Client', row => text(scope.organizationById.get(row.organization_id)?.name)),
+        field('Status', row => badge(row.status)),
+        field('URL', row => link(row.website_url, row.website_url) || '—'),
+      ],
+    };
     case 'media': return {
       rows: scope.assets, name: row => row.title, status: row => row.status,
       search: row => join(row.title, label(row.asset_type), row.promo_need, row.download_scope),
@@ -1112,6 +1126,7 @@ function render() {
   $('past-label').hidden = state.screen !== 'events';
   $('past-items-label').hidden = state.screen === 'events' || !datedScreens[state.screen];
   $('past-items-caption').textContent = state.screen === 'media' ? 'Include past and archived items' : 'Include past items';
+  $('inactive-sites-label').hidden = state.screen !== 'websites';
   if (!state.data || managing || managingAccess) return;
   const scope = inClientScope(state.data, state.scope);
   $('results').innerHTML = state.screen === 'dashboard' ? renderDashboard(scope) : renderList(scope);
@@ -2069,7 +2084,7 @@ $('results').addEventListener('click', event => {
     row?.scrollIntoView({ block: 'nearest' });
   }
 });
-for (const id of ['search', 'filter', 'sort', 'include-past', 'include-past-items']) {
+for (const id of ['search', 'filter', 'sort', 'include-past', 'include-past-items', 'include-inactive-sites']) {
   $(id).addEventListener(id === 'search' ? 'input' : 'change', () => {
     state.limit = tableLimit;
     render();
