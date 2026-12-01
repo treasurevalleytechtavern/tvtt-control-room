@@ -3,7 +3,7 @@ const queries = {
   websites: ['id,organization_id,name,slug,website_url,status,default_timezone,show_cancelled_events', 'id'],
   events: ['id,organization_id,venue_id,name,event_date,end_date,doors_time,show_time,timezone,event_type,status,publication_status,verification_status,admission_type,ticket_status,tickets_on_sale_at,announcement_at,original_event_date,is_rescheduled,age_restriction,cancellation_message,short_description,info_url,updated_at', 'id'],
   artists: ['id,name,city,region,artist_type,activity_status,directory_status,website_url,instagram_url,facebook_url,tiktok_url,spotify_url', 'id'],
-  venues: ['id,name,city,region,activity_status,venue_type,address_line_1,timezone,website_url,instagram_url,facebook_url,tiktok_url', 'id'],
+  venues: ['id,name,city,region,region_name,market,is_local,activity_status,venue_type,address_line_1,timezone,website_url,instagram_url,facebook_url,tiktok_url', 'id'],
   promoters: ['id,name,city,region,promoter_type,directory_status,website_url,instagram_url,facebook_url', 'id'],
   tours: ['id,organization_id,name,start_date,end_date,status,publication_status', 'id'],
   assets: ['id,organization_id,title,asset_type,status,publication_status,promo_need,include_in_street_team_downloads,download_scope,thumbnail_url,preview_url,external_url,download_url,alt_text,mime_type,storage_bucket,storage_path', 'id'],

@@ -499,6 +499,8 @@ function clearWorkspace() {
   $('include-past').checked = false;
   $('include-past-items').checked = false;
   $('include-inactive-sites').checked = false;
+  $('venue-region').replaceChildren();
+  $('venue-local').checked = false;
   $('workspace-status').hidden = true;
   records.reset();
 }
@@ -1064,7 +1066,8 @@ function recordList(scope) {
       const status = row => row.activity_status || row.directory_status;
       const type = row => row.artist_type || row.venue_type || row.promoter_type;
       return {
-        rows: scope[state.screen], status, search: row => join(row.name, row.city, row.region, label(type(row))),
+        rows: scope[state.screen], status,
+        search: row => join(row.name, row.city, row.region, row.region_name, row.market, label(type(row))),
         columns: [
           field('Name', row => manageButton(state.screen, row, row.name)), field('Location', row => text(join(row.city, row.region))),
           field('Type', row => escape(label(type(row)))), field('Status', row => badge(status(row))),
@@ -1081,6 +1084,16 @@ function recordList(scope) {
   }
 }
 
+function venueRegion(venue) {
+  const region = venue.region?.trim().toLowerCase() || venue.region_name?.trim().toLowerCase() || '';
+  return region === 'id' ? 'idaho' : region;
+}
+
+function isTvttLocalVenue(venue) {
+  return venue.is_local === true || venue.market?.trim().toLowerCase() === 'treasure valley'
+    || venueRegion(venue) === 'idaho' || venue.region_name?.trim().toLowerCase() === 'idaho';
+}
+
 function renderList(scope) {
   const { rows: records, columns, status, date, name = named, search = name } = recordList(scope);
   const datedTable = datedScreens[state.screen];
@@ -1094,8 +1107,23 @@ function renderList(scope) {
   const sortOptions = [option('name', 'Name A–Z'), option('name-desc', 'Name Z–A')];
   if (date) sortOptions.unshift(option('date', 'Date ascending'), option('date-desc', 'Date descending'));
   replaceOptions(sort, sortOptions, sort.value);
+  const venues = state.screen === 'venues';
+  const region = $('venue-region');
+  if (venues) {
+    const names = new Map();
+    for (const row of rows) {
+      const key = venueRegion(row);
+      const name = row.region_name?.trim();
+      if (key && (name || !names.has(key))) names.set(key, name || row.region.trim());
+    }
+    const regions = [...names].sort((a, b) => a[1].localeCompare(b[1]));
+    replaceOptions(region, [option('', 'All regions'), ...regions.map(([key, name]) => option(key, name))], region.value);
+  }
+  const localVenuesOnly = venues && $('venue-local').checked;
   const terms = $('search').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const filtered = rows.filter(row => (!filter.value || status(row) === filter.value)
+    && (!venues || !region.value || venueRegion(row) === region.value)
+    && (!localVenuesOnly || isTvttLocalVenue(row))
     && terms.every(term => search(row).toLowerCase().includes(term)));
   filtered.sort((a, b) => {
     const aName = name(a) || '';
@@ -1138,6 +1166,7 @@ function render() {
   $('past-items-label').hidden = state.screen === 'events' || !datedScreens[state.screen];
   $('past-items-caption').textContent = state.screen === 'media' ? 'Include past and archived items' : 'Include past items';
   $('inactive-sites-label').hidden = state.screen !== 'websites';
+  $('venue-region-label').hidden = $('venue-local-label').hidden = state.screen !== 'venues';
   if (!state.data || managing || managingAccess) return;
   const scope = inClientScope(state.data, state.scope);
   $('results').innerHTML = state.screen === 'dashboard' ? renderDashboard(scope) : renderList(scope);
@@ -2125,7 +2154,7 @@ $('artist-events-content').addEventListener('click', event => {
   const button = event.target.closest('[data-event]');
   if (button) openEvent(button.dataset.event);
 });
-for (const id of ['search', 'filter', 'sort', 'include-past', 'include-past-items', 'include-inactive-sites']) {
+for (const id of ['search', 'filter', 'sort', 'include-past', 'include-past-items', 'include-inactive-sites', 'venue-region', 'venue-local']) {
   $(id).addEventListener(id === 'search' ? 'input' : 'change', () => {
     state.limit = tableLimit;
     render();
