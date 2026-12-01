@@ -26,6 +26,10 @@ SDK_ARCHIVE = (
 PUBLIC_FILES = {
     "/index.html",
     "/styles.css",
+    "/assets/black-brick-wall.jpg",
+    "/assets/jersey-15.woff2",
+    "/assets/jersey-15-OFL.txt",
+    "/assets/tvtt-circle-logo.png",
     "/app.mjs",
     "/core.mjs",
     "/domain.mjs",

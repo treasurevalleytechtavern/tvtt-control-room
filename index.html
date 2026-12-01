@@ -5,51 +5,68 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="referrer" content="no-referrer">
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https:; connect-src 'self' https://*.supabase.co; object-src 'none'; base-uri 'none'; form-action 'none'">
-    <meta name="referrer" content="no-referrer">
     <title>TVTT Control Room</title>
+    <link rel="icon" type="image/png" href="./assets/tvtt-circle-logo.png">
     <link rel="stylesheet" href="./styles.css">
   </head>
   <body>
     <a class="skip" href="#main">Skip to content</a>
     <header class="topbar">
-      <div class="brand"><span class="monogram" aria-hidden="true">TVTT</span><strong>Control Room</strong></div>
-      <details id="account" class="account" hidden>
-        <summary id="account-summary">
-          <span id="account-role"></span>
-          <span id="account-scope" class="account-scope"></span>
-          <span class="account-chevron" aria-hidden="true"></span>
-        </summary>
-        <section class="account-panel" aria-label="Account and organization access">
-          <div class="account-identity">
-            <div><span class="count">Signed-in account</span><strong id="account-email"></strong></div>
-            <button id="sign-out" type="button">Sign out</button>
-          </div>
-          <div class="account-admin">
-            <span class="count">Administrator status</span>
-            <span id="account-admin-status" class="badge"></span>
-          </div>
-          <div class="account-access">
-            <h3>Authorized organizations</h3>
-            <p id="account-access-status" class="count" hidden></p>
-            <ul id="account-organizations"></ul>
-            <p id="account-membership-status" class="count" hidden></p>
-          </div>
-        </section>
-      </details>
+      <div class="brand">
+        <img src="./assets/tvtt-circle-logo.png" width="56" height="56" alt="">
+        <div><span>Treasure Valley Tech Tavern</span><strong>Control Room</strong></div>
+      </div>
+      <div class="topbar-actions">
+        <details id="account" class="account" hidden>
+          <summary id="account-summary">
+            <span id="account-role"></span>
+            <span id="account-scope" class="account-scope"></span>
+            <span class="account-chevron" aria-hidden="true"></span>
+          </summary>
+          <section class="account-panel" aria-label="Account and organization access">
+            <div class="account-identity">
+              <div><span class="count">Signed-in account</span><strong id="account-email"></strong></div>
+              <button id="sign-out" type="button">Sign out</button>
+            </div>
+            <div class="account-admin">
+              <span class="count">Administrator status</span>
+              <span id="account-admin-status" class="badge"></span>
+            </div>
+            <div class="account-access">
+              <h3>Authorized organizations</h3>
+              <p id="account-access-status" class="count" hidden></p>
+              <ul id="account-organizations"></ul>
+              <p id="account-membership-status" class="count" hidden></p>
+            </div>
+          </section>
+        </details>
+        <a class="login-link" href="https://app.treasurevalleytechtavern.com/login" aria-label="User login" title="User login">
+          <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round">
+            <rect x="5" y="10" width="14" height="11" rx="2"/>
+            <path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3"/>
+          </svg>
+        </a>
+      </div>
     </header>
 
     <main id="main" tabindex="-1">
       <section id="gate" class="gate" aria-labelledby="gate-title">
-        <h1 id="gate-title">Administrator sign-in</h1>
-        <p id="auth-status" role="status" aria-live="polite">Connecting to TVTT Core…</p>
-        <form id="sign-in" hidden>
-          <label for="email">Email</label>
-          <input id="email" name="email" type="email" autocomplete="username" required>
-          <label for="password">Password</label>
-          <input id="password" name="password" type="password" autocomplete="current-password" required>
-          <button class="primary" type="submit">Sign in</button>
-        </form>
-        <button id="retry-auth" type="button" hidden>Retry connection</button>
+        <div class="gate-intro">
+          <h1 id="gate-title">Control <span>Room</span></h1>
+          <p>Manage events, artists, venues, and website publishing in one place.</p>
+        </div>
+        <div class="gate-card">
+          <h2>Administrator sign-in</h2>
+          <p id="auth-status" role="status" aria-live="polite">Connecting to TVTT Core…</p>
+          <form id="sign-in" hidden>
+            <label for="email">Email</label>
+            <input id="email" name="email" type="email" autocomplete="username" required>
+            <label for="password">Password</label>
+            <input id="password" name="password" type="password" autocomplete="current-password" required>
+            <button class="primary" type="submit">Sign in</button>
+          </form>
+          <button id="retry-auth" type="button" hidden>Retry connection</button>
+        </div>
       </section>
 
       <div id="workspace" class="workspace" hidden>
@@ -128,6 +145,6 @@
     </dialog>
     <script defer src="./vendor/supabase.js"></script>
     <script type="module" src="./app.mjs"></script>
-    <noscript><p class="gate">TVTT Control Room requires JavaScript.</p></noscript>
+    <noscript><p class="script-notice">TVTT Control Room requires JavaScript.</p></noscript>
   </body>
 </html>

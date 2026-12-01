@@ -14,6 +14,10 @@ Publish only `dist/` on the static host. The build uses the same app files and v
 
 Supabase secret or service-role keys, database credentials, Resend API keys, and deployment tokens belong in the applicable provider or server-side secret store. The current browser app has no Resend integration. Never place a server credential in static configuration, a frontend build variable, a command printed by a workflow, or a client export. [Supabase API key types](https://supabase.com/docs/guides/api/api-keys) · [Resend API key management](https://resend.com/docs/dashboard/api-keys/introduction)
 
+## Deploy to GitHub Pages
+
+Set the Pages publishing source to **GitHub Actions**. Add `TVTT_SUPABASE_URL` and `TVTT_SUPABASE_PUBLISHABLE_KEY` as repository Actions variables, plus `TVTT_PUBLIC_ASSET_BASE_URLS` if needed. The Pages workflow runs the static build on pushes to `main` and publishes its `dist/` artifact. You can also run it from the Actions tab. The browser SDK and `config.json` are generated during the build. [GitHub Pages publishing sources](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)
+
 ## Configure the hosting origin
 
 - Configure the static host for `app.treasurevalleytechtavern.com` with HTTPS and an HTTP-to-HTTPS redirect. Serve `.mjs` as JavaScript and `.json` as JSON. Disable caching on `index.html` and `config.json`.
