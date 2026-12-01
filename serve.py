@@ -1,8 +1,11 @@
-"""Serve Control Room's application files on loopback."""
+"""Serve Control Room locally or build an allowlisted static site."""
 
 import argparse
 import hashlib
 import io
+import json
+import os
+import re
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -20,15 +23,70 @@ SDK_ARCHIVE = (
     "https://registry.npmjs.org/@supabase/supabase-js/-/"
     f"supabase-js-{SDK_VERSION}.tgz"
 )
-APP_FILES = {
+PUBLIC_FILES = {
     "/index.html",
     "/styles.css",
     "/app.mjs",
     "/core.mjs",
     "/domain.mjs",
-    "/config.local.json",
+    "/records.mjs",
+    "/record-fields.mjs",
+    "/event-draft.mjs",
+    "/event-editor.mjs",
+    "/vendor/LICENSE",
     "/vendor/supabase.js",
 }
+LOCAL_FILES = PUBLIC_FILES | {
+    "/supabase/proposals/001_detach_relationship.sql",
+    "/supabase/proposals/004_unified_event_editor.sql",
+}
+CONFIG_PATH = "/config.json"
+
+
+def browser_config(values):
+    project_url = values.get("projectUrl")
+    key = values.get("publishableKey")
+    asset_origins = values.get("assetBaseUrls", {})
+    if not isinstance(project_url, str) or not re.fullmatch(r"https://[a-z0-9]+\.supabase\.co/?", project_url):
+        raise ValueError("Set a valid HTTPS Supabase project URL.")
+    if not isinstance(key, str) or not re.fullmatch(r"sb_publishable_[A-Za-z0-9_-]+", key):
+        raise ValueError("Use a Supabase browser publishable key.")
+    if not isinstance(asset_origins, dict) or any(
+        not re.fullmatch(r"[a-zA-Z0-9_-]+", name)
+        or not isinstance(origin, str)
+        or not re.fullmatch(r"https://[a-zA-Z0-9.-]+/?", origin)
+        for name, origin in asset_origins.items()
+    ):
+        raise ValueError("Asset base URLs must map client slugs to HTTPS origins.")
+    return {"projectUrl": project_url, "publishableKey": key, "assetBaseUrls": asset_origins}
+
+
+def static_config():
+    try:
+        origins = json.loads(os.environ.get("TVTT_PUBLIC_ASSET_BASE_URLS", "{}"))
+    except ValueError:
+        raise ValueError("TVTT_PUBLIC_ASSET_BASE_URLS must be a JSON object.") from None
+    return browser_config({
+        "projectUrl": os.environ.get("TVTT_SUPABASE_URL"),
+        "publishableKey": os.environ.get("TVTT_SUPABASE_PUBLISHABLE_KEY"),
+        "assetBaseUrls": origins,
+    })
+
+
+def build_static():
+    output = ROOT / "dist"
+    config = static_config()
+    if output.exists() or output.is_symlink():
+        raise ValueError("Move or remove the previous dist directory before building.")
+    ensure_sdk()
+    output.mkdir()
+    for route in sorted(PUBLIC_FILES):
+        path = route.lstrip("/")
+        destination = output / path
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes((ROOT / path).read_bytes())
+    (output / CONFIG_PATH.lstrip("/")).write_text(json.dumps(config) + "\n", encoding="utf-8")
+    print("Built the static site in dist/.")
 
 
 def verified_sdk(contents):
@@ -66,7 +124,21 @@ class AppHandler(SimpleHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path == "/":
             path = "/index.html"
-        if path not in APP_FILES:
+        if path == CONFIG_PATH:
+            try:
+                values = json.loads((ROOT / "config.local.json").read_text(encoding="utf-8-sig"))
+                if not isinstance(values, dict):
+                    raise ValueError("Expected a JSON object.")
+                payload = json.dumps({**browser_config(values), "localSetup": True}).encode("utf-8")
+            except (OSError, ValueError):
+                self.send_error(404, "Local browser configuration unavailable")
+                return None
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            return io.BytesIO(payload)
+        if path not in LOCAL_FILES:
             self.send_error(404)
             return None
         self.path = path
@@ -81,8 +153,12 @@ class AppHandler(SimpleHTTPRequestHandler):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=46119)
+    parser.add_argument("--build-static", action="store_true", help="Build dist/ for an HTTPS static host")
     options = parser.parse_args()
     try:
+        if options.build_static:
+            build_static()
+            return
         ensure_sdk()
         handler = partial(AppHandler, directory=ROOT)
         with ThreadingHTTPServer(("127.0.0.1", options.port), handler) as server:
@@ -91,7 +167,7 @@ def main():
     except KeyboardInterrupt:
         return
     except (OSError, KeyError, tarfile.TarError, ValueError) as error:
-        raise SystemExit(f"Could not start Control Room: {error}") from error
+        raise SystemExit(f"Control Room: {error}") from None
 
 
 if __name__ == "__main__":

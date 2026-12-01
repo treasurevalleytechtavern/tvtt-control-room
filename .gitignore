@@ -173,6 +173,10 @@ vite.config.ts.timestamp-*
 *.dump
 *.sqlite*
 *.db
+*.ndjson
+*.jsonl
+*.har
+*.html.bak
 imports/
 exports/
 backups/
@@ -183,6 +187,9 @@ private-media/
 media/
 uploads/
 workbooks/
+screenshots/
+test-results/
+playwright-report/
 tvtt-show-manager*.html
 fixtures/private/
 *.normalized*.json
@@ -194,13 +201,19 @@ schema-inspection.json
 *.sql
 *.sql.gz
 !/supabase/migrations/*.sql
+!/supabase/proposals/*.sql
 /supabase/migrations/*import*.sql
 /supabase/migrations/*dump*.sql
 /supabase/migrations/*seed*.sql
+/supabase/proposals/*import*.sql
+/supabase/proposals/*dump*.sql
+/supabase/proposals/*seed*.sql
 
 # Credentials and local settings
 config.local.json
+/config.json
 *.local
+*.local.*
 .envrc
 *.pem
 *.key
@@ -211,8 +224,13 @@ config.local.json
 *secrets*.json
 .npmrc
 .netrc
+.pgpass
+pgpass.conf
+.git-credentials
 .aws/
 .ssh/
+.vercel/
+.netlify/
 supabase/.temp/
 
 # Local caches and downloaded SDK

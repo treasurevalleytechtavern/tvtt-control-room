@@ -2,11 +2,11 @@
 
 Centralized music and venue management platform powered by TVTT Core. Event management, artist registries, promotional tools, media management and multi-website publishing.
 
-The first build is a local, read-only workspace for the existing TVTT Core administrator. The original `tvtt-show-manager.html` and its workbook and JSON workflows remain available beside it.
+Control Room is a local workspace for a TVTT Core administrator. It reads operational records and supports administrator edits. The original `tvtt-show-manager.html` and its workbook and JSON workflows remain available beside it.
 
 ## Start locally
 
-On a fresh clone, copy `config.example.json` to `config.local.json` and fill in the project URL (`https://<project-ref>.supabase.co`) and browser publishable key from TVTT Core. The config is ignored by Git and readable by the local browser. Use a key beginning with `sb_publishable_`.
+On a fresh clone, copy `config.example.json` to `config.local.json` and fill in the project URL (`https://<project-ref>.supabase.co`) and browser publishable key from TVTT Core. Git ignores the file. The loopback server sends only the browser configuration fields to the app. Use a key beginning with `sb_publishable_`.
 
 On Windows, double-click `Start Control Room.cmd`. It uses the bundled Codex Python runtime when present and otherwise uses an installed Python 3. You can also open a terminal in this folder and run the server yourself.
 
@@ -18,7 +18,37 @@ Open [TVTT Control Room on localhost](http://127.0.0.1:46119/) and sign in with 
 
 On first run, the server downloads the pinned Supabase browser SDK and verifies its SHA-256 checksum before saving it locally. Later starts use the verified local copy. The server listens only on loopback and serves only the application files. The browser SDK is licensed under MIT. [SDK license](vendor/LICENSE)
 
-The app sends Auth and read requests to TVTT Core and uses browser local storage for its Supabase session. Workspace data is held in memory and cleared on sign-out.
+The app sends Auth and administrator-authorized record requests to TVTT Core and uses browser local storage for its Supabase session. Workspace data is held in memory and cleared on sign-out.
+
+## Use it from another computer
+
+Someone with access to the GitHub repository can clone it or download the source ZIP, configure the project URL and publishable key, and run a local copy. Each person signs in with their own TVTT Core account. The workspace requires an existing platform administrator account.
+
+## Prepare a hosted build
+
+See the [public release and hosting guide](PUBLIC-RELEASE.md) for the static build, custom domain, Auth settings, and staging checks.
+
+## Edit an event and connect a website
+
+Choose **New event** or **Edit** in Events. Event details, Lineup, and Tickets and admission start open. Expand the other sections to add promoters, descriptions and SEO, media, tours and genres, publishing, and private notes or sources. Add existing artists and venues from the registry or create missing ones inside the draft. **Save event** saves the draft and its links together once the event migration is enabled. Keep the editor open while working on an unsaved draft.
+
+The client selection preselects a sole active linked venue on a new event. Linked venues appear first in the full registry, and associated artists can be added as pending. Venue timezone and age policy are editable defaults. The publishing section suggests destinations based on existing organization and website links. New events start private, new website destinations start in draft, and new ticket links have website visibility off.
+
+TVTT Core has the [event save migration](supabase/proposals/004_unified_event_editor.sql) installed. If you point a local build at a different project without that migration, open **Enable saving complete event drafts** to copy or download the SQL. See the [staging verification and security review](COMPLETENESS-AUDIT.md#unified-event-editor) before applying it. **Check setup** detects the migration while keeping the open draft. While setup is pending, **Save event** can save event details alone.
+
+In **Media and promotional assets**, attach an existing Media record or select JPEG, PNG, WebP, GIF or PDF files. The transaction first creates and attaches private Media records. If a later file transfer fails, retry in the editor or reopen the event and select the original file beside the pending attachment. Reuse the same Media record across events, and use **View asset** to see which events reference it.
+
+Image attachments display in a 74 × 99 px thumbnail frame. **Copy file link** copies the URL and shows **Open file**. Private Storage links expire after five minutes. Imported paths like `/street-team/kits/flyer.jpg` resolve against the client's website. When the files are hosted on a different origin, set `assetBaseUrls` in `config.local.json`, using the client slug as the key and the HTTPS origin as the value.
+
+For first-time setup, open an event's **Media** tab and choose **Enable attachment removal**. Control Room can copy the [relationship migration](supabase/proposals/001_detach_relationship.sql) and open this project's SQL Editor. Run the SQL there, then return to Control Room and choose **Check setup**. **Remove from event** will appear beside attachments. It removes only that event's link. The original file and Media record remain available for reuse.
+
+The same setup enables **Remove link** in the related-record lists for event, artist, venue and tour media, event lineups, genres, promoters and tours, artist genres, and website artist, venue and promoter targets. Removing a link keeps both records. Ticket links can be marked **Inactive** and website destinations can be marked **Unpublished** through their respective editors.
+
+Use the **New** button or a row's **Edit** action on Events, Artists, Venues, Promoters, Tours, Media, Publishing, or Tasks. **Back to** returns to the list you started from. **Manage records** also covers contacts, notes and verification and lets you work with related records such as lineups. See the [functional completeness audit](COMPLETENESS-AUDIT.md) for field coverage, pending workflows and proposed SQL.
+
+In the event panel, **Lineup** and **Website destinations** have direct add and edit controls. **Notes and tasks** contains shortcuts to create either record with the event linked. **Back to event** returns to the same event.
+
+Website publication uses the existing published views. A site's integration should use `published_events` filtered to its `website_slug` and the related published views for lineups, tickets and media. Global and website approvals and timing control which rows are returned. Once a website is reading those views, an edit to an approved event can appear after the website refreshes its data. The event edit form keeps publication approval separate.
 
 ## What to test
 

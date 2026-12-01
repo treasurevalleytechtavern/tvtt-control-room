@@ -1,0 +1,647 @@
+import { recordTypes } from './record-fields.mjs';
+import { httpUrl, label } from './domain.mjs';
+import { detachRecordRelationship, relationshipKeys } from './core.mjs';
+
+const related = {
+  events: ['event_artists', 'ticket_links', 'event_genres', 'event_promoters', 'event_tours',
+    'event_assets', 'event_publications', 'internal_notes', 'verification_records', 'tasks'],
+  artists: ['artist_assets', 'artist_genres', 'event_artists', 'contacts', 'internal_notes', 'verification_records', 'tasks'],
+  venues: ['venue_assets', 'events', 'contacts', 'internal_notes', 'verification_records', 'tasks'],
+  promoters: ['event_promoters', 'contacts', 'internal_notes', 'verification_records', 'tasks'],
+  tours: ['tour_assets', 'event_tours', 'internal_notes', 'verification_records', 'tasks'],
+  assets: ['event_assets', 'artist_assets', 'venue_assets', 'tour_assets', 'internal_notes', 'tasks'],
+  websites: ['website_artists', 'website_promoters', 'website_venues', 'event_publications', 'internal_notes', 'tasks'],
+  organizations: ['websites', 'events', 'assets', 'organization_memberships'],
+  sources: ['verification_records'],
+  genres: ['event_genres', 'artist_genres'],
+};
+const entityKeys = {
+  events: 'event_id', artists: 'artist_id', venues: 'venue_id', promoters: 'promoter_id', tours: 'tour_id',
+  assets: 'asset_id', websites: 'website_id', organizations: 'organization_id', sources: 'source_id',
+  genres: 'genre_id',
+};
+const duplicable = new Set(['events', 'artists', 'venues', 'promoters', 'tours', 'genres', 'tasks', 'sources', 'internal_notes']);
+const lockedOnDuplicate = new Set(['slug', 'publication_status', 'status', 'directory_status', 'confirmed_at',
+  'cancellation_message', 'completed_at', 'completion_notes', 'last_verified_at']);
+const displayFields = ['name', 'title', 'display_name', 'field_name', 'label', 'status', 'event_date', 'asset_type',
+  'publication_status', 'priority', 'city', 'region', 'activity_status', 'directory_status', 'role',
+  'appearance_status', 'usage_role', 'website_id', 'artist_id', 'asset_id', 'genre_id', 'venue_id', 'tour_id',
+  'event_id', 'promoter_id', 'action', 'performed_at', 'created_at'];
+const hiddenReadFields = new Set(['id', 'created_by', 'updated_by', 'approved_by', 'checked_by',
+  'resolved_by', 'performed_by', 'storage_path', 'record_id', 'record_key', 'legacy_id']);
+const themeFields = new Set(['theme_settings', 'display_settings']);
+const assetLinkFields = new Set(['external_url', 'thumbnail_url', 'preview_url', 'download_url']);
+const inlineTypes = new Set(['artists', 'venues', 'promoters', 'genres', 'sources', 'tours']);
+const archiveRestore = { events: 'pending', tours: 'pending', assets: 'needs_review',
+  organizations: 'inactive', contacts: 'inactive', websites: 'development' };
+const relationsWithOneParent = {
+  tasks: ['event_id', 'artist_id', 'venue_id', 'promoter_id', 'tour_id', 'asset_id', 'website_id'],
+  internal_notes: ['event_id', 'artist_id', 'venue_id', 'promoter_id', 'tour_id', 'asset_id', 'website_id', 'contact_id'],
+  verification_records: ['event_id', 'artist_id', 'venue_id', 'promoter_id', 'tour_id'],
+};
+
+const chars = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+const escape = value => String(value ?? '').replace(/[&<>"']/g, char => chars[char]);
+const titleFor = key => ({ organization_id: 'Client', info_url: 'Event information URL',
+  is_primary: 'Primary', is_public: 'Public', url: 'URL', seo_title: 'SEO title',
+  primary_asset_id: 'Primary asset override', assigned_to: 'Assignee' })[key] || label(key.replace(/_id$/, ''));
+const localZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+const identity = (meta, row) => JSON.stringify(meta.primary.map(key => row[key]));
+const getField = (meta, key) => meta.fields.find(field => field.key === key);
+const slugFor = name => name.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+  .replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+
+function localValue(value) {
+  if (!value) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.valueOf())) return '';
+  date.setMinutes(date.getMinutes() - date.getTimezoneOffset());
+  return date.toISOString().slice(0, 23);
+}
+
+function formValue(field, value) {
+  if (value == null) return '';
+  if (field.type === 'datetime') return localValue(value);
+  if (field.type === 'json') return JSON.stringify(value, null, 2);
+  return String(value);
+}
+
+async function fetchRows(client, table, select, filter, order) {
+  const rows = [];
+  const pageSize = 250;
+  while (true) {
+    let query = client.from(table).select(select);
+    if (filter) query = query.eq(filter.key, filter.value);
+    for (const column of order) query = query.order(column);
+    const { data, error } = await query.range(rows.length, rows.length + pageSize - 1);
+    if (error) throw error;
+    rows.push(...data);
+    if (data.length < pageSize) return rows;
+  }
+}
+
+function displayError(error) {
+  const messages = {
+    '42501': 'TVTT Core denied this action.',
+    '23503': 'A related record is missing. Refresh the records and try again.',
+    '23505': 'A record, slug, or primary selection already exists. Review the related records.',
+    '23514': 'TVTT Core rejected a field combination. Check dates, linked-record choices, and required values.',
+    '22P02': 'A value is invalid. Check dates, numbers and choices.',
+  };
+  return messages[error.code] || error.message || 'TVTT Core could not complete this request.';
+}
+
+function selectFields(meta) {
+  return [...new Set([...meta.primary, ...meta.fields.map(field => field.key)])].join(',');
+}
+
+export function createRecordsWorkspace(root, { getClient, getScope, canDetach, onChange, onEventEdit }) {
+  let table = 'events';
+  let filter = null;
+  let version = 0;
+  let rows = [];
+  let references = new Map();
+  let dirty = false;
+  let saving = false;
+  let limit = 75;
+  let needle = '';
+  let entryPoint = {};
+  let requested = null;
+
+  const current = () => recordTypes[table];
+  const isDetachable = () => canDetach() && Object.hasOwn(relationshipKeys, table);
+  const find = key => rows.find(row => identity(current(), row) === key);
+  const byId = (field, value) => references.get(field.ref)?.get(value);
+  function showValue(field, value) {
+    if (value == null || value === '') return '—';
+    if (field.type === 'relation') return byId(field, value) || 'Linked record';
+    if (field.type === 'enum') return label(value);
+    if (field.type === 'boolean') return value ? 'Yes' : 'No';
+    if (field.type === 'datetime') return new Date(value).toLocaleString();
+    if (field.type === 'json') return JSON.stringify(value, null, 2);
+    return String(value);
+  }
+
+  function recordName(row) {
+    const meta = current();
+    const title = getField(meta, meta.title);
+    const candidate = row[meta.title] ? showValue(title, row[meta.title]) : '';
+    return candidate || row.provider || row.url || (row.created_at ? new Date(row.created_at).toLocaleString() : 'Record');
+  }
+
+  function canLeave() {
+    return !saving && (!dirty || confirm('Discard unsaved record changes?'));
+  }
+
+  function reset() {
+    version++;
+    dirty = false;
+    saving = false;
+    rows = [];
+    references = new Map();
+    entryPoint = {};
+    requested = null;
+    root.replaceChildren();
+  }
+
+  async function show(next = table, target, context = null, message = '', entry = {}) {
+    if (!getClient() || !recordTypes[next]) return;
+    const token = ++version;
+    table = next;
+    filter = context;
+    entryPoint = entry;
+    requested = target;
+    dirty = false;
+    saving = false;
+    limit = 75;
+    needle = '';
+    rows = [];
+    references = new Map();
+    const meta = current();
+    const chooser = entry.mode ? '' : `
+      <label for="record-area">Record type</label>
+      <select id="record-area">${Object.entries(recordTypes).map(([key, def]) =>
+        `<option value="${key}" ${key === table ? 'selected' : ''}>${escape(def.label)}</option>`).join('')}</select>`;
+    const contextActions = context && !entry.mode ? `<button type="button" data-record-action="parent">Back to parent</button>
+        <button type="button" data-record-action="all">Clear record filter</button>` : '';
+    root.innerHTML = `${chooser || context ? `<div class="records-toolbar">${chooser}
+      ${context ? `<span class="badge">${escape(context.name)}</span>` : ''}${contextActions}</div>` : ''}
+    <div id="records-content"><p role="status">Loading ${escape(meta.label.toLowerCase())}…</p></div>`;
+    try {
+      const client = getClient();
+      const relationTypes = [...new Set(meta.fields.filter(field => field.type === 'relation').map(field => field.ref))];
+      const rowFilter = context || (entry.mode === 'edit' && target?.id ? { key: 'id', value: target.id } : null);
+      const [loaded, choices] = await Promise.all([
+        entry.mode === 'new' ? [] : fetchRows(client, table, selectFields(meta), rowFilter, meta.primary),
+        Promise.all(relationTypes.map(async name => {
+          const def = recordTypes[name];
+          const cols = name === 'event_publications' ? ['id', 'website:websites(name)', 'event:events(name)']
+            : def.title === 'display_name' ? ['id', 'display_name'] :
+            [...new Set(['id', def.title, ...(name === 'events' ? ['event_date'] : [])])];
+          const options = await fetchRows(client, name, cols.join(','), null, ['id']);
+          return [name, new Map(options.map(row => [row.id, (name === 'event_publications'
+            ? [row.event?.name, row.website?.name || 'Website publication']
+            : [row[def.title] || 'Unnamed record', row.event_date])
+            .filter(Boolean).join(' · ')]))];
+        })),
+      ]);
+      if (token !== version) return;
+      rows = loaded;
+      references = new Map(choices);
+      if (entry.mode === 'new') {
+        openForm(null);
+        return;
+      }
+      if (target) {
+        const selected = rows.find(row => meta.primary.every(key => row[key] === target[key]));
+        if (selected) {
+          if (entry.mode === 'edit') openForm(selected);
+          else openRecord(selected);
+          return;
+        }
+      }
+      renderList(message || (target ? 'This record is no longer available.' : ''));
+    } catch (error) {
+      if (token === version) root.querySelector('#records-content').innerHTML = `<p class="empty error" role="status">${escape(displayError(error))}</p>
+        <button type="button" data-record-action="retry">Try again</button>`;
+    }
+  }
+
+  function renderList(message = '') {
+    dirty = false;
+    root.querySelector('#records-content').innerHTML = `
+      <div class="controls record-list-controls">
+        <label>Search <input id="record-search" type="search" value="${escape(needle)}"></label>
+        ${current().readOnly ? '' : '<button type="button" data-record-action="new">New record</button>'}
+      </div>
+      ${message ? `<p class="save-status" role="status">${escape(message)}</p>` : ''}
+      <div id="record-table"></div>`;
+    fillTable();
+  }
+
+  function fillTable() {
+    const meta = current();
+    const detachable = isDetachable();
+    const fields = displayFields.filter(key => key !== meta.title && getField(meta, key) && key !== filter?.key).slice(0, 4);
+    const all = rows.filter(row => [recordName(row), ...fields.map(key => showValue(getField(meta, key), row[key]))]
+      .join(' ').toLowerCase().includes(needle.toLowerCase().trim()));
+    const slice = all.slice(0, limit);
+    root.querySelector('#record-table').innerHTML = slice.length ? `<p class="count" role="status">${slice.length} of ${all.length}</p>
+      <div class="table-wrap" role="region" aria-label="${escape(meta.label)}" tabindex="0">
+      <table><thead><tr><th scope="col">Record</th>${fields.map(key => `<th scope="col">${escape(titleFor(key))}</th>`).join('')}
+      ${detachable ? '<th scope="col">Actions</th>' : ''}</tr></thead>
+      <tbody>${slice.map(row => `<tr><td><button type="button" class="record-link" data-record-action="view"
+        data-record-key="${escape(identity(meta, row))}">${escape(recordName(row))}</button></td>${fields.map(key =>
+        `<td>${escape(showValue(getField(meta, key), row[key]))}</td>`).join('')}
+        ${detachable ? `<td>${detachButton(meta, row)}</td>` : ''}</tr>`).join('')}</tbody></table></div>
+      ${slice.length < all.length ? '<button type="button" data-record-action="more">Show more</button>' : ''}`
+      : '<p class="empty">No matching records.</p>';
+  }
+
+  function detachButton(meta, row, fromDetails = false) {
+    return `<button type="button" data-record-action="detach" data-record-key="${escape(identity(meta, row))}"
+      ${fromDetails ? 'data-from-details="true"' : 'class="record-link"'}
+      aria-label="Remove link for ${escape(recordName(row))}">Remove link</button>`;
+  }
+
+  function openRecord(row, message = '') {
+    dirty = false;
+    const meta = current();
+    const fields = meta.fields.filter(field => !hiddenReadFields.has(field.key) && row[field.key] != null);
+    const lifecycle = lifecycleActions(row);
+    root.querySelector('#records-content').innerHTML = `<div class="table-heading"><h2>${escape(recordName(row))}</h2>
+      ${entryPoint.exit ? '' : '<button type="button" data-record-action="list">Back to list</button>'}
+      ${meta.fields.some(field => !field.readOnly && !meta.primary.includes(field.key)) ? `<button type="button" data-record-action="edit" data-record-key="${escape(identity(meta, row))}">Edit</button>` : ''}
+      ${isDetachable() ? detachButton(meta, row, true) : ''}
+      ${duplicable.has(table) ? `<button type="button" data-record-action="duplicate" data-record-key="${escape(identity(meta, row))}">Duplicate</button>` : ''}
+      ${table === 'events' ? `<button type="button" data-record-action="match" data-record-key="${escape(identity(meta, row))}">Match websites</button>` : ''}
+      ${table === 'events' && !['cancelled', 'archived'].includes(row.status) ? `<button type="button" data-record-action="reschedule" data-record-key="${escape(identity(meta, row))}">Reschedule</button>
+      <button type="button" data-record-action="cancel-event" data-record-key="${escape(identity(meta, row))}">Cancel event</button>` : ''}
+      ${lifecycle.map(([title,key,value]) => `<button type="button" data-record-action="status"
+        data-record-key="${escape(identity(meta, row))}" data-field="${key}" data-value="${value}">${title}</button>`).join('')}
+      </div><p id="record-feedback" class="save-status" role="status">${escape(message)}</p>
+      ${related[table] ? `<div class="record-related" aria-label="Related records">${related[table].map(key =>
+        `<button type="button" data-record-action="related" data-related="${key}" data-record-key="${escape(identity(meta, row))}">${escape(recordTypes[key].label)}</button>`).join('')}</div>` : ''}
+      <dl>${fields.map(field => `<dt>${escape(titleFor(field.key))}</dt><dd>${escape(showValue(field, row[field.key]))}</dd>`).join('')}</dl>`;
+  }
+
+  function confirmDetach(row, fromDetails) {
+    if (!row || !isDetachable()) return;
+    const meta = current();
+    const [parentKey, linkedKey] = relationshipKeys[table];
+    const parent = showValue(getField(meta, parentKey), row[parentKey]);
+    const linked = showValue(getField(meta, linkedKey), row[linkedKey]);
+    const detail = linkedKey === 'asset_id'
+      ? 'The Media record, file and its other links will remain.'
+      : 'Both records and their other links will remain.';
+    root.querySelector('#records-content').innerHTML = `<h2>Remove link</h2>
+      <p id="relationship-confirmation">Remove the link between <strong>${escape(parent)}</strong> and <strong>${escape(linked)}</strong>? ${detail}</p>
+      <form class="detail-actions" aria-describedby="relationship-confirmation">
+        <div class="actions"><button type="submit">Remove link</button><button type="button" id="cancel-record-detach">Cancel</button></div>
+        <p class="save-status" role="status"></p>
+      </form>`;
+    const cancel = root.querySelector('#cancel-record-detach');
+    cancel.addEventListener('click', () => {
+      if (fromDetails) openRecord(row);
+      else renderList();
+    });
+    cancel.focus();
+    const form = root.querySelector('form');
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (saving || !isDetachable()) return;
+      const token = version;
+      const key = identity(meta, row);
+      const status = form.querySelector('[role="status"]');
+      saving = true;
+      for (const button of form.elements) button.disabled = true;
+      status.textContent = 'Removing link…';
+      status.classList.remove('error');
+      try {
+        await detachRecordRelationship(getClient(), table, row);
+        if (token !== version) return;
+        rows = rows.filter(candidate => identity(meta, candidate) !== key);
+        renderList('Link removed.');
+        root.querySelector('#record-search')?.focus();
+        onChange();
+      } catch (error) {
+        if (token === version) {
+          status.textContent = displayError(error);
+          status.classList.add('error');
+        }
+      } finally {
+        if (token === version) saving = false;
+        for (const button of form.elements) button.disabled = false;
+      }
+    });
+  }
+
+  function lifecycleActions(row) {
+    if (row.status === 'archived' && archiveRestore[table]) return [['Restore', 'status', archiveRestore[table]]];
+    const actions = archiveRestore[table] ? [['Archive', 'status', 'archived']] : [];
+    if (['organizations', 'contacts', 'websites'].includes(table)) {
+      actions.push(row.status === 'active' ? ['Deactivate', 'status', 'inactive'] : ['Activate', 'status', 'active']);
+    }
+    if (table === 'artists' || table === 'venues') {
+      actions.push(row.activity_status === 'active'
+        ? ['Deactivate', 'activity_status', table === 'artists' ? 'inactive' : 'temporarily_closed']
+        : ['Activate', 'activity_status', 'active']);
+    }
+    if (table === 'tasks') actions.push(row.status === 'completed'
+      ? ['Reopen task', 'status', 'open'] : ['Complete task', 'status', 'completed']);
+    return actions;
+  }
+
+  function openForm(row, duplicate = false, initialValues = {}) {
+    dirty = false;
+    const meta = current();
+    const original = duplicate ? null : row;
+    const organization = filter ? filter.organizationId : entryPoint.organizationId ?? getScope();
+    const defaults = organization && meta.fields.some(field => field.key === 'organization_id')
+      ? { organization_id: organization } : {};
+    const data = duplicate ? Object.fromEntries(Object.entries(row).filter(([key]) => !lockedOnDuplicate.has(key)))
+      : (row || { ...defaults, ...initialValues });
+    if (duplicate && data[meta.title]) data[meta.title] += ' (copy)';
+    const fields = meta.fields.filter(field => !field.readOnly && field.key !== filter?.key
+      && !(original && meta.primary.includes(field.key)));
+    const sections = [...new Set(fields.map(field => field.section || 'Details'))];
+    const recordLabel = escape(entryPoint.label || 'record');
+    root.querySelector('#records-content').innerHTML = `<h2>${original ? 'Edit' : duplicate ? 'Duplicate' : 'New'} ${recordLabel}</h2>
+      ${duplicate ? '<p>Copies create a new record. Related records are added separately.</p>' : ''}
+      ${table === 'events' || table === 'event_publications' ? '<p>Approval and timing can affect what is visible on websites. New records start private or in draft by default.</p>' : ''}
+      ${fields.some(field => field.type === 'datetime') ? `<p class="count">Date and time inputs use ${escape(localZone)}.</p>` : ''}
+      <form id="record-form">${sections.map(section => `<fieldset class="record-fieldset"><legend>${escape(section)}</legend>
+        <div class="event-fields">${fields.filter(field => (field.section || 'Details') === section)
+          .map(field => control(field, data[field.key] ?? (!original ? field.default : null), Boolean(original))).join('')}</div></fieldset>`).join('')}
+        <div class="actions"><button type="submit" class="primary">Save record</button>
+        <button type="button" data-record-action="cancel">Cancel</button></div>
+        <p id="record-feedback" class="save-status" role="status"></p>
+      </form>`;
+    const form = root.querySelector('form');
+    for (const field of fields.filter(field => field.type === 'relation')) {
+      const search = form.querySelector(`[data-relation-search="${field.key}"]`);
+      const select = form.elements.namedItem(field.key);
+      function populate(value) {
+        const needle = search.value.trim().toLowerCase();
+        const choices = [...(references.get(field.ref) || [])]
+          .filter(([id, name]) => id === value || name.toLowerCase().includes(needle))
+          .sort((a, b) => a[1].localeCompare(b[1]));
+        select.replaceChildren(new Option(field.required ? 'Choose a record' : 'None', ''),
+          ...choices.map(([id, name]) => new Option(name, id)));
+        select.value = value || '';
+      }
+      populate(data[field.key]);
+      search.addEventListener('input', () => populate(select.value));
+      if (inlineTypes.has(field.ref)) wireInlineCreate(form, field, search, populate);
+    }
+    const initial = new FormData(form);
+    if (!original && form.elements.namedItem('slug')) {
+      const slug = form.elements.namedItem('slug');
+      const name = form.elements.namedItem(meta.title);
+      let suggestion = '';
+      if (duplicate && name?.value) {
+        suggestion = slugFor(name.value);
+        slug.value = suggestion;
+      }
+      name?.addEventListener('input', () => {
+        if (slug.value && slug.value !== suggestion) return;
+        suggestion = slugFor(name.value);
+        slug.value = suggestion;
+      });
+    }
+    form.addEventListener('input', event => { if (event.target.name) dirty = true; });
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      if (!saving) void save(form, meta, original, fields, initial);
+    });
+    root.querySelector('form :is(input, select, textarea)')?.focus();
+  }
+
+  function control(field, value, editing) {
+    const name = escape(field.key);
+    const displayed = formValue(field, value);
+    const required = field.required && (editing || !field.databaseDefault) ? ' required' : '';
+    const prompt = `${escape(titleFor(field.key))}${required ? ' <span class="count">(required)</span>' : ''}`;
+    if (field.type === 'relation') return `<div class="relation-field">
+      <label>Search ${escape(titleFor(field.key).toLowerCase())}<input type="search" data-relation-search="${name}"></label>
+      <label>${prompt}<select name="${name}"${required}></select></label>
+      ${inlineTypes.has(field.ref) ? `<details><summary>Create related record</summary>
+        <label>Name <input type="text" data-inline-name="${name}"></label>
+        <button type="button" data-inline-create="${name}">Create and select</button>
+        <small role="status"></small></details>` : ''}</div>`;
+    if (field.type === 'enum' || field.type === 'boolean') {
+      const choices = field.type === 'boolean' ? [['true', 'Yes'], ['false', 'No']] : field.choices.map(value => [value, label(value)]);
+      return `<label>${prompt}<select name="${name}"${required}><option value="">${field.required ? 'Choose' : 'Unknown / unset'}</option>
+        ${choices.map(([value, title]) => `<option value="${escape(value)}" ${displayed === value ? 'selected' : ''}>${escape(title)}</option>`).join('')}</select></label>`;
+    }
+    if (['json', 'textarea'].includes(field.type)) return `<label class="full-field">${prompt}
+      ${themeFields.has(field.key) ? '<span class="count">Enter a JSON object.</span>' : ''}
+      <textarea name="${name}" rows="3"${required}>${escape(displayed)}</textarea></label>`;
+    const relative = table === 'assets' && assetLinkFields.has(field.key);
+    return `<label>${prompt}${relative ? '<span class="count">HTTPS URL or a path starting with / on the client site.</span>' : ''}
+      <input name="${name}" type="${relative ? 'text' : field.type === 'datetime' ? 'datetime-local' : field.type}"${required}
+      value="${escape(displayed)}"${field.pattern ? ` pattern="${field.pattern}"` : ''}${field.min !== undefined ? ` min="${field.min}"` : ''}
+      ${field.max !== undefined ? ` max="${field.max}"` : ''}${['number','time','datetime'].includes(field.type) ? ` step="${field.step || 'any'}"` : ''}></label>`;
+  }
+
+  function wireInlineCreate(form, field, search, populate) {
+    const button = form.querySelector(`[data-inline-create="${field.key}"]`);
+    const input = form.querySelector(`[data-inline-name="${field.key}"]`);
+    const feedback = button.nextElementSibling;
+    button.addEventListener('click', async () => {
+      if (saving) return;
+      const name = input.value.trim();
+      const slug = slugFor(name);
+      const ref = recordTypes[field.ref];
+      if (!name || (getField(ref, 'slug') && !slug)) {
+        feedback.textContent = 'Enter a name that can identify this record.';
+        return;
+      }
+      const token = version;
+      const data = { [ref.title]: name };
+      if (getField(ref, 'slug')) data.slug = slug;
+      saving = true;
+      const submit = form.querySelector('button[type="submit"]');
+      submit.disabled = true;
+      button.disabled = true;
+      feedback.textContent = 'Creating…';
+      try {
+        const result = await getClient().from(field.ref).insert(data).select(`id,${ref.title}`).maybeSingle();
+        if (result.error) throw result.error;
+        if (!result.data) throw new Error('The creation could not be confirmed. Reload the record list.');
+        if (token !== version) return;
+        references.get(field.ref).set(result.data.id, result.data[ref.title]);
+        search.value = '';
+        populate(result.data.id);
+        dirty = true;
+        feedback.textContent = 'Related record created and selected.';
+        button.closest('details').open = false;
+        form.elements.namedItem(field.key).focus();
+        onChange();
+      } catch (error) {
+        if (token === version) feedback.textContent = displayError(error);
+      } finally {
+        if (token === version) saving = false;
+        button.disabled = false;
+        submit.disabled = false;
+      }
+    });
+  }
+
+  function validate(fields, form, original, initial) {
+    const formData = new FormData(form);
+    const changes = {};
+    for (const field of fields) {
+      const raw = formData.get(field.key);
+      if (original && initial.get(field.key) === raw) continue;
+      const value = raw.trim();
+      if (!value && field.required && (original || !field.databaseDefault)) throw new Error(`${titleFor(field.key)} is required.`);
+      if (!value) {
+        if (original) changes[field.key] = null;
+        continue;
+      }
+      const relative = table === 'assets' && assetLinkFields.has(field.key) && /^\/[^/\\]/.test(value);
+      if (field.type === 'url' && !httpUrl(value) && !relative) throw new Error(`${titleFor(field.key)} must be a valid URL${table === 'assets' && assetLinkFields.has(field.key) ? ' or site-relative path' : ''}.`);
+      if (field.type === 'json') {
+        try {
+          const json = JSON.parse(value);
+          if (themeFields.has(field.key) && (!json || typeof json !== 'object' || Array.isArray(json))) throw new Error();
+          changes[field.key] = json;
+        } catch {
+          throw new Error(`${titleFor(field.key)} needs valid JSON.`);
+        }
+      } else if (field.type === 'datetime') {
+        const date = new Date(value);
+        if (Number.isNaN(date.valueOf())) throw new Error(`${titleFor(field.key)} needs a valid date and time.`);
+        changes[field.key] = date.toISOString();
+      } else {
+        changes[field.key] = field.type === 'boolean' ? value === 'true' : field.type === 'number' ? Number(value) : value;
+      }
+    }
+    if (filter && !original) changes[filter.key] = filter.value;
+    const next = { ...original, ...changes };
+    const parents = relationsWithOneParent[table];
+    if (parents) {
+      const count = parents.filter(key => next[key]).length;
+      if (count > 1 || (count !== 1 && table === 'verification_records')) {
+        throw new Error(table === 'verification_records' ? 'Choose exactly one related record.' : 'Choose at most one related record.');
+      }
+    }
+    for (const [start, end] of [['event_date','end_date'], ['start_date','end_date'], ['sale_start_at','sale_end_at'],
+      ['publish_at','unpublish_at'], ['set_start_at','set_end_at']]) {
+      if (next[start] && next[end] && (next[end] < next[start] || (start === 'publish_at' && next[end] === next[start]))) {
+        throw new Error(`${titleFor(end)} must be after ${titleFor(start).toLowerCase()}.`);
+      }
+    }
+    if (table === 'events' && original?.event_date && changes.event_date && changes.event_date !== original.event_date) {
+      changes.original_event_date = original.original_event_date || original.event_date;
+      changes.is_rescheduled = true;
+    }
+    if (table === 'event_publications' && changes.status === 'approved' && original?.status !== 'approved') {
+      changes.approved_at = new Date().toISOString();
+    }
+    if (table === 'tasks' && changes.status && changes.status !== original?.status && !('completed_at' in changes)) {
+      if (changes.status === 'completed') changes.completed_at = new Date().toISOString();
+      else if (original?.status === 'completed') changes.completed_at = null;
+    }
+    return changes;
+  }
+
+  async function save(form, meta, original, fields, initial) {
+    const feedback = form.querySelector('#record-feedback');
+    let changes;
+    try {
+      changes = validate(fields, form, original, initial);
+    } catch (error) {
+      feedback.textContent = error.message;
+      feedback.classList.add('error');
+      return;
+    }
+    if (original && !Object.keys(changes).length) {
+      openRecord(original, 'No changes to save.');
+      return;
+    }
+    if (original && (changes.status === 'archived' || (table === 'events' && changes.status === 'cancelled'))
+        && !confirm(`Save this record as ${label(changes.status).toLowerCase()}?`)) return;
+    const token = version;
+    saving = true;
+    feedback.textContent = 'Saving…';
+    feedback.classList.remove('error');
+    for (const control of form.elements) control.disabled = true;
+    try {
+      const relation = getClient().from(table);
+      let mutation = original ? relation.update(changes) : relation.insert(changes);
+      if (original) {
+        for (const key of meta.primary) mutation = mutation.eq(key, original[key]);
+        if (original.updated_at) mutation = mutation.eq('updated_at', original.updated_at);
+      }
+      const { data, error } = await mutation.select(selectFields(meta)).maybeSingle();
+      if (error) throw error;
+      if (!data) throw new Error('The record changed or is no longer accessible. Reload before saving again.');
+      if (token !== version) return;
+      if (original) rows = rows.map(row => identity(meta, row) === identity(meta, original) ? data : row);
+      else rows.push(data);
+      openRecord(data, 'Saved to TVTT Core.');
+      onChange();
+    } catch (error) {
+      if (token === version) {
+        feedback.textContent = displayError(error);
+        feedback.classList.add('error');
+      }
+    } finally {
+      if (token === version) saving = false;
+      for (const control of form.elements) control.disabled = false;
+    }
+  }
+
+  root.addEventListener('input', event => {
+    if (event.target.id !== 'record-search') return;
+    needle = event.target.value;
+    limit = 75;
+    fillTable();
+  });
+  root.addEventListener('change', event => {
+    if (event.target.id !== 'record-area') return;
+    if (canLeave()) void show(event.target.value);
+    else event.target.value = table;
+  });
+  root.addEventListener('click', async event => {
+    const button = event.target.closest('[data-record-action]');
+    if (!button || !canLeave()) return;
+    const action = button.dataset.recordAction;
+    const row = find(button.dataset.recordKey);
+    switch (action) {
+      case 'view': openRecord(row); break;
+      case 'detach': confirmDetach(row, button.dataset.fromDetails === 'true'); break;
+      case 'edit': if (table === 'events') onEventEdit(row.id); else openForm(row); break;
+      case 'reschedule':
+        onEventEdit(row.id, 'reschedule');
+        break;
+      case 'cancel-event':
+        onEventEdit(row.id, 'cancel-event');
+        break;
+      case 'status':
+        openForm(row);
+        root.querySelector(`[name="${button.dataset.field}"]`).value = button.dataset.value;
+        dirty = true;
+        root.querySelector('button[type="submit"]').focus();
+        break;
+      case 'duplicate': openForm(row, true); break;
+      case 'new': if (table === 'events') onEventEdit(); else openForm(null); break;
+      case 'cancel':
+      case 'list':
+        if (entryPoint.exit) entryPoint.exit();
+        else renderList();
+        break;
+      case 'all': void show(table); break;
+      case 'parent': void show(filter.parent, { id: filter.value }); break;
+      case 'retry': void show(table, requested, filter, '', entryPoint); break;
+      case 'more': limit += 75; fillTable(); break;
+      case 'related': void show(button.dataset.related, null,
+        { key: entityKeys[table], value: row.id, name: recordName(row), parent: table }); break;
+      case 'match': {
+        const token = version;
+        const feedback = root.querySelector('#record-feedback');
+        saving = true;
+        button.disabled = true;
+        feedback.textContent = 'Matching websites…';
+        try {
+          const { data, error } = await getClient().rpc('sync_event_publications', { target_event_id: row.id });
+          if (error) throw error;
+          if (token === version) {
+            feedback.textContent = `Matched ${data.matched_websites}, added ${data.created_publications} drafts, withdrew ${data.withdrawn_publications} old matches.`;
+            onChange();
+          }
+        } catch (error) {
+          if (token === version) feedback.textContent = displayError(error);
+        } finally {
+          if (token === version) saving = false;
+          button.disabled = false;
+        }
+        break;
+      }
+    }
+  });
+
+  return { show, canLeave, reset, reload: () => canLeave() && show(table, requested, filter, '', entryPoint), hasDraft: () => dirty };
+}

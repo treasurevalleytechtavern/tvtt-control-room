@@ -24,14 +24,17 @@ export function buildWorkspace(raw) {
     eventById: index(raw.events),
     websiteById: index(raw.websites),
     artistById: index(raw.artists),
+    genreById: index(raw.genres),
     venueById: index(raw.venues),
     promoterById: index(raw.promoters),
     tourById: index(raw.tours),
     assetById: index(raw.assets),
     lineupByEvent: group(raw.event_artists, 'event_id'),
+    genresByEvent: group(raw.event_genres, 'event_id'),
     promotersByEvent: group(raw.event_promoters, 'event_id'),
     toursByEvent: group(raw.event_tours, 'event_id'),
     assetsByEvent: group(raw.event_assets, 'event_id'),
+    eventsByAsset: group(raw.event_assets, 'asset_id'),
     ticketsByEvent: group(raw.ticket_links, 'event_id'),
     publicationsByEvent: group(raw.event_publications, 'event_id'),
   };
@@ -84,6 +87,28 @@ export function httpUrl(value) {
     return '';
   }
   return '';
+}
+
+const imageAssetTypes = new Set(['flyer', 'logo', 'photo', 'social_graphic', 'release_artwork', 'qr_code']);
+const imageExtension = /\.(?:avif|gif|jpe?g|png|svg|webp)(?:[?#]|$)/i;
+
+export function assetLinkUrl(value, origin) {
+  const absolute = httpUrl(value);
+  if (absolute) return absolute;
+  const path = String(value ?? '').trim().replaceAll('\\', '/');
+  const base = httpUrl(origin);
+  if (!base.startsWith('https:') || !path.startsWith('/') || path.startsWith('//')) return '';
+  return new URL(path, base).href;
+}
+
+export function assetImageCandidates(asset, origin) {
+  const links = [asset.preview_url, asset.external_url, asset.download_url].filter(Boolean);
+  const storageImage = asset.mime_type ? asset.mime_type.startsWith('image/')
+    : imageAssetTypes.has(asset.asset_type) || [asset.storage_path, ...links].some(value => imageExtension.test(value || ''));
+  if (asset.storage_bucket === 'private-media') return { urls: [], storageImage };
+  const urls = [asset.thumbnail_url, ...links.filter(url => storageImage || imageExtension.test(url))]
+    .map(url => assetLinkUrl(url, origin)).filter(url => url.startsWith('https:'));
+  return { urls: [...new Set(urls)], storageImage };
 }
 
 export function label(value) {

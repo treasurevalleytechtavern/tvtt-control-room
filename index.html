@@ -4,7 +4,8 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="referrer" content="no-referrer">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self' https://*.supabase.co; object-src 'none'; base-uri 'none'; form-action 'none'">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https:; connect-src 'self' https://*.supabase.co; object-src 'none'; base-uri 'none'; form-action 'none'">
+    <meta name="referrer" content="no-referrer">
     <title>TVTT Control Room</title>
     <link rel="stylesheet" href="./styles.css">
   </head>
@@ -12,10 +13,29 @@
     <a class="skip" href="#main">Skip to content</a>
     <header class="topbar">
       <div class="brand"><span class="monogram" aria-hidden="true">TVTT</span><strong>Control Room</strong></div>
-      <div id="account" class="account" hidden>
-        <span id="account-email"></span>
-        <button id="sign-out" type="button">Sign out</button>
-      </div>
+      <details id="account" class="account" hidden>
+        <summary id="account-summary">
+          <span id="account-role"></span>
+          <span id="account-scope" class="account-scope"></span>
+          <span class="account-chevron" aria-hidden="true"></span>
+        </summary>
+        <section class="account-panel" aria-label="Account and organization access">
+          <div class="account-identity">
+            <div><span class="count">Signed-in account</span><strong id="account-email"></strong></div>
+            <button id="sign-out" type="button">Sign out</button>
+          </div>
+          <div class="account-admin">
+            <span class="count">Administrator status</span>
+            <span id="account-admin-status" class="badge"></span>
+          </div>
+          <div class="account-access">
+            <h3>Authorized organizations</h3>
+            <p id="account-access-status" class="count" hidden></p>
+            <ul id="account-organizations"></ul>
+            <p id="account-membership-status" class="count" hidden></p>
+          </div>
+        </section>
+      </details>
     </header>
 
     <main id="main" tabindex="-1">
@@ -48,13 +68,18 @@
             <span class="nav-label">Operations</span>
             <button type="button" data-screen="tours">Tours</button>
             <button type="button" data-screen="tasks">Tasks</button>
+            <button type="button" data-screen="records">Manage records</button>
           </nav>
         </aside>
 
         <section class="stage" aria-labelledby="screen-title">
           <header class="stage-header">
             <div><h1 id="screen-title" tabindex="-1">Dashboard</h1><p id="screen-description"></p></div>
-            <div class="actions"><span class="badge">Read-only</span><button id="refresh" type="button">Refresh</button></div>
+            <div class="actions screen-actions">
+              <button id="new-screen-record" class="primary" type="button" hidden>New record</button>
+              <button id="back-to-screen" type="button" hidden>Back to records</button>
+              <button id="refresh" type="button">Refresh</button>
+            </div>
           </header>
           <p id="workspace-status" role="status" aria-live="polite" hidden></p>
           <div id="controls" class="controls" hidden>
@@ -64,6 +89,7 @@
             <label id="past-label" class="checkbox"><input id="include-past" type="checkbox"> Include past events</label>
           </div>
           <div id="results"></div>
+          <div id="records" hidden></div>
         </section>
       </div>
     </main>
@@ -71,9 +97,34 @@
     <dialog id="inspector" aria-labelledby="inspector-title">
       <header>
         <div><h2 id="inspector-title"></h2><p id="inspector-subtitle"></p></div>
-        <form method="dialog"><button type="submit" autofocus>Close</button></form>
+        <div class="actions">
+          <button id="edit-event" type="button" hidden>Edit event</button>
+          <button id="manage-inspected" type="button" hidden>Manage details</button>
+          <button id="close-inspector" type="button" autofocus>Close</button>
+        </div>
       </header>
+      <div id="event-tabs" class="event-tabs" role="tablist" aria-label="Event sections" hidden>
+        <button id="event-tab-overview" type="button" role="tab" aria-controls="event-panel-overview" data-event-tab="overview">Overview</button>
+        <button id="event-tab-lineup" type="button" role="tab" aria-controls="event-panel-lineup" data-event-tab="lineup">Lineup</button>
+        <button id="event-tab-tickets" type="button" role="tab" aria-controls="event-panel-tickets" data-event-tab="tickets">Tickets</button>
+        <button id="event-tab-media" type="button" role="tab" aria-controls="event-panel-media" data-event-tab="media">Media</button>
+        <button id="event-tab-publishing" type="button" role="tab" aria-controls="event-panel-publishing" data-event-tab="publishing">Publishing</button>
+        <button id="event-tab-notes" type="button" role="tab" aria-controls="event-panel-notes" data-event-tab="notes">Notes &amp; tasks</button>
+      </div>
       <div id="inspector-content"></div>
+    </dialog>
+    <dialog id="unified-event-editor" class="unified-event-editor" aria-labelledby="event-editor-title">
+      <form novalidate>
+        <header><h2 id="event-editor-title">Event editor</h2></header>
+        <div class="event-editor-body"></div>
+        <footer>
+          <p role="status" aria-live="polite"></p>
+          <div class="actions">
+            <button type="button" data-editor-close>Cancel</button>
+            <button type="submit" class="primary">Save event</button>
+          </div>
+        </footer>
+      </form>
     </dialog>
     <script defer src="./vendor/supabase.js"></script>
     <script type="module" src="./app.mjs"></script>

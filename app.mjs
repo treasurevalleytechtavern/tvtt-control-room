@@ -1,5 +1,8 @@
-import { connect, isAdministrator, readWorkspace } from './core.mjs';
-import { buildWorkspace, inClientScope, dashboard, isPast, label, clock, httpUrl, byDate } from './domain.mjs';
+import { connect, isAdministrator, readWorkspace, readAccountMemberships, saveTicketLink, attachEventAsset,
+  supportsRelationshipDetach, detachRecordRelationship, relationshipKeys, registerPrivateAsset, assetStoragePreview } from './core.mjs';
+import { buildWorkspace, inClientScope, dashboard, isPast, label, clock, httpUrl, assetImageCandidates, assetLinkUrl, byDate } from './domain.mjs';
+import { createRecordsWorkspace } from './records.mjs';
+import { createEventEditor } from './event-editor.mjs';
 
 const $ = id => document.getElementById(id);
 const escapes = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -10,7 +13,52 @@ const time = value => value?.slice(0, 5);
 const tableLimit = 50;
 const state = {
   client: null, user: null, authorized: false, generation: 0, request: null, data: null,
+  administratorStatus: 'checking', memberships: null, organizationAccessFailed: false,
   screen: 'dashboard', scope: '', queue: 'upcoming', limit: tableLimit,
+  inspectedEvent: null, eventDraft: null,
+  inspectedAsset: null, assetBaseUrls: {}, canDetachRelationships: false, returnScreen: null, returnEvent: null,
+  recordRefresh: null, projectRef: '', eventSection: 'overview', assetReturnEvent: null, editorReturnEvent: null,
+};
+const records = createRecordsWorkspace($('records'), {
+  getScope: () => state.scope,
+  getClient: () => state.authorized && state.client,
+  canDetach: () => state.authorized && state.canDetachRelationships,
+  onChange: () => { state.recordRefresh = refreshData(); },
+  onEventEdit: launchEventEditor,
+});
+const unifiedEditor = createEventEditor($('unified-event-editor'), {
+  getClient: () => state.authorized && state.client,
+  getScope: () => state.scope,
+  getSetupProjectRef: () => state.localSetup ? state.projectRef : null,
+  onSaved: async id => {
+    const generation = state.generation;
+    state.editorReturnEvent = null;
+    await refreshData();
+    if (generation !== state.generation) return;
+    if (state.data?.eventById.has(id)) openEvent(id, 'Event saved to TVTT Core.');
+    else workspaceStatus('Event saved to TVTT Core. Refresh the list to view it.');
+  },
+  onCancel: () => {
+    const id = state.editorReturnEvent;
+    state.editorReturnEvent = null;
+    if (id) openEvent(id);
+  },
+});
+const managedScreens = {
+  events: ['events', 'event'], publishing: ['event_publications', 'website destination'],
+  media: ['assets', 'asset record'], artists: ['artists', 'artist'], venues: ['venues', 'venue'],
+  promoters: ['promoters', 'promoter'], tours: ['tours', 'tour'], tasks: ['tasks', 'task'],
+};
+const eventEditors = {
+  event_artists: 'lineup entry', event_genres: 'event genre', event_promoters: 'event promoter',
+  event_tours: 'event tour', event_publications: 'website destination', internal_notes: 'note', tasks: 'task',
+};
+const eventRelationships = {
+  event_assets: ['assetsByEvent', 'assetById'],
+  event_artists: ['lineupByEvent', 'artistById'],
+  event_genres: ['genresByEvent', 'genreById'],
+  event_promoters: ['promotersByEvent', 'promoterById'],
+  event_tours: ['toursByEvent', 'tourById'],
 };
 
 const screenInfo = {
@@ -23,6 +71,7 @@ const screenInfo = {
   promoters: ['Promoters', 'Shared promoter registry across all clients.'],
   tours: ['Tours', 'Tour dates and publication status.'],
   tasks: ['Tasks', 'Operational work and due dates.'],
+  records: ['Manage records', 'Create and edit records and manage their related information across TVTT Core.'],
 };
 const queueNames = {
   upcoming: 'Upcoming events', bookings: 'Pending bookings', scheduled: 'Scheduled announcements',
@@ -47,6 +96,11 @@ function eventButton(event, name) {
     `<button type="button" class="record-link" data-event="${escape(event.id)}">${text(name || event.name)}</button>`;
 }
 
+function manageButton(table, row, name, edit = false) {
+  return `<button type="button" class="record-link" data-manage="${table}" data-record-id="${escape(row.id)}"
+    ${edit ? `data-record-mode="edit" aria-label="Edit ${escape(name || 'record')}"` : ''}>${edit ? 'Edit' : text(name)}</button>`;
+}
+
 function venueLabel(venue) {
   return venue ? join(venue.name, [venue.city, venue.region].filter(Boolean).join(', ')) : '';
 }
@@ -60,26 +114,102 @@ function replaceOptions(select, options, preferred) {
   if (options.some(item => item.value === preferred)) select.value = preferred;
 }
 
+const administratorLabels = {
+  checking: 'Checking access', verified: 'Verified platform administrator',
+  denied: 'No platform administrator access', unavailable: 'Could not verify administrator access',
+};
+
+function renderAccount() {
+  if (!state.user) return;
+  const scope = state.data?.organizationById.get(state.scope);
+  const role = state.authorized ? 'Platform administrator' : 'Signed-in user';
+  $('account-role').textContent = role;
+  $('account-scope').textContent = scope?.name || (state.authorized ? 'All Organizations' : 'No organization');
+  $('account-summary').title = join(role, $('account-scope').textContent);
+  $('account-email').textContent = state.user.email || state.user.phone || state.user.id;
+  const adminStatus = $('account-admin-status');
+  adminStatus.textContent = administratorLabels[state.administratorStatus];
+  adminStatus.classList.toggle('good', state.administratorStatus === 'verified');
+  adminStatus.classList.toggle('warn', state.administratorStatus === 'unavailable');
+  adminStatus.classList.toggle('bad', state.administratorStatus === 'denied');
+
+  const organizations = state.authorized ? [...(state.data?.organizations || [])] : [];
+  organizations.sort((a, b) => a.name.localeCompare(b.name));
+  const items = organizations.map(organization => {
+    const membership = state.memberships?.get(organization.id);
+    const item = document.createElement('li');
+    item.className = 'account-organization';
+    if (organization.id === state.scope) item.setAttribute('aria-current', 'true');
+    const name = document.createElement('strong');
+    name.textContent = organization.name;
+    const metadata = document.createElement('span');
+    metadata.className = 'account-org-meta';
+    const mode = organization.management_mode === 'self_service'
+      ? 'Self-service' : organization.management_mode && label(organization.management_mode);
+    const membershipRole = membership?.role
+      ? `${label(membership.role)} membership${membership.status === 'inactive' ? ' (inactive)' : ''}` : '';
+    metadata.textContent = join(mode, membershipRole,
+      organization.status !== 'active' && label(organization.status));
+    item.append(name, metadata);
+    return item;
+  });
+  $('account-organizations').replaceChildren(...items);
+  const accessStatus = $('account-access-status');
+  if (!state.authorized) {
+    if (state.administratorStatus === 'denied') accessStatus.textContent = 'Administrator access is required in Control Room.';
+    else if (state.administratorStatus === 'unavailable') accessStatus.textContent = 'Organization access could not be verified.';
+    else accessStatus.textContent = 'Waiting for administrator access verification.';
+  } else if (!state.data) {
+    accessStatus.textContent = state.organizationAccessFailed
+      ? 'Could not load organization access.' : 'Loading organizations…';
+  } else {
+    accessStatus.textContent = organizations.length ? 'Access through your platform administrator role.' : 'No organizations found.';
+  }
+  accessStatus.hidden = false;
+  const membershipStatus = $('account-membership-status');
+  membershipStatus.hidden = !(state.authorized && state.data && state.memberships === null);
+  membershipStatus.textContent = membershipStatus.hidden ? '' : 'Membership roles could not be loaded.';
+}
+
 function clearWorkspace() {
+  unifiedEditor.reset();
   state.request?.abort();
   state.request = null;
   state.data = null;
+  state.administratorStatus = 'checking';
+  state.memberships = null;
+  state.organizationAccessFailed = false;
   state.scope = '';
   state.queue = 'upcoming';
   state.screen = 'dashboard';
   state.limit = tableLimit;
+  state.inspectedEvent = null;
+  state.inspectedAsset = null;
+  state.canDetachRelationships = false;
+  state.returnScreen = null;
+  state.returnEvent = null;
+  state.recordRefresh = null;
+  state.eventSection = 'overview';
+  state.assetReturnEvent = null;
+  state.editorReturnEvent = null;
+  $('event-tabs').hidden = true;
+  state.eventDraft = null;
   $('inspector').close();
   $('inspector-title').textContent = '';
   $('inspector-subtitle').textContent = '';
   $('inspector-content').replaceChildren();
   $('results').replaceChildren();
+  $('account').open = false;
   $('account-email').textContent = '';
+  $('account-organizations').replaceChildren();
+  $('account-membership-status').hidden = true;
   $('client').replaceChildren(option('', 'All clients'));
   $('search').value = '';
   $('filter').replaceChildren();
   $('sort').replaceChildren();
   $('include-past').checked = false;
   $('workspace-status').hidden = true;
+  records.reset();
 }
 
 function authScreen(message, { form = false, retry = false, error = false, account = false } = {}) {
@@ -90,11 +220,16 @@ function authScreen(message, { form = false, retry = false, error = false, accou
   $('retry-auth').hidden = !retry;
   $('auth-status').textContent = message;
   $('auth-status').classList.toggle('error', error);
+  if (account) renderAccount();
 }
 
 async function applySession(session, force = false) {
   const user = session?.user || null;
-  if (!force && state.user && state.user.id === user?.id && state.authorized) return;
+  if (!force && state.user && state.user.id === user?.id && state.authorized) {
+    state.user = user;
+    renderAccount();
+    return;
+  }
   const generation = ++state.generation;
   clearWorkspace();
   state.user = user;
@@ -103,21 +238,23 @@ async function applySession(session, force = false) {
     authScreen('Use your existing TVTT Core account.', { form: true });
     return;
   }
-  $('account-email').textContent = user.email || 'Signed in';
   authScreen('Checking administrator access…', { account: true });
   try {
     const allowed = await isAdministrator(state.client, user.id);
     if (generation !== state.generation) return;
     if (!allowed) {
+      state.administratorStatus = 'denied';
       authScreen('This account does not have TVTT Core administrator access.', { error: true, account: true });
       return;
     }
     state.authorized = true;
+    state.administratorStatus = 'verified';
     $('gate').hidden = true;
     $('workspace').hidden = false;
     await refreshData();
   } catch (error) {
     if (generation !== state.generation) return;
+    state.administratorStatus = 'unavailable';
     authScreen(error.message, { error: true, retry: true, account: true });
   }
 }
@@ -126,7 +263,11 @@ async function start() {
   authScreen('Connecting to TVTT Core…', { account: Boolean(state.user) });
   try {
     if (!state.client) {
-      state.client = await connect();
+      const connection = await connect();
+      state.client = connection.client;
+      state.assetBaseUrls = connection.assetBaseUrls;
+      state.projectRef = connection.projectRef;
+      state.localSetup = connection.localSetup;
       let authChange;
       state.client.auth.onAuthStateChange((event, session) => {
         clearTimeout(authChange);
@@ -154,13 +295,20 @@ async function refreshData() {
   state.request?.abort();
   const controller = new AbortController();
   state.request = controller;
+  state.organizationAccessFailed = false;
   $('refresh').disabled = true;
   workspaceStatus('Loading TVTT Core records…');
   render();
+  renderAccount();
   try {
-    const raw = await readWorkspace(state.client, controller.signal);
+    const [raw, canDetachRelationships, memberships] = await Promise.all([
+      readWorkspace(state.client, controller.signal), supportsRelationshipDetach(state.client),
+      readAccountMemberships(state.client, state.user.id, controller.signal).catch(() => null),
+    ]);
     if (controller.signal.aborted) return;
     state.data = buildWorkspace(raw);
+    state.canDetachRelationships = canDetachRelationships;
+    state.memberships = memberships && new Map(memberships.map(row => [row.organization_id, row]));
     const clients = state.data.organizations.filter(row => row.organization_type !== 'studio')
       .sort((a, b) => a.name.localeCompare(b.name));
     replaceOptions($('client'), [option('', 'All clients'), ...clients.map(row =>
@@ -168,11 +316,14 @@ async function refreshData() {
     state.scope = $('client').value;
     workspaceStatus('');
     render();
+    renderAccount();
   } catch (error) {
     if (controller.signal.aborted) return;
     workspaceStatus(state.data ? `${error.message} Showing the last successful load.` : error.message, true);
+    state.organizationAccessFailed = true;
     controller.abort();
     render();
+    renderAccount();
   } finally {
     if (state.request === controller) {
       state.request = null;
@@ -207,7 +358,7 @@ function publishingTable(scope) {
 }
 
 const taskFields = [
-  field('Task', row => text(row.title)),
+  field('Task', row => manageButton('tasks', row, row.title)),
   field('Type', row => escape(label(row.task_type))),
   field('Status', row => badge(row.status)),
   field('Priority', row => badge(row.priority)),
@@ -266,15 +417,18 @@ function recordList(scope) {
       rows: scope.assets, name: row => row.title, status: row => row.status,
       search: row => join(row.title, label(row.asset_type), row.promo_need, row.download_scope),
       columns: [
-        field('Title', row => text(row.title)), field('Type', row => escape(label(row.asset_type))),
+        field('Title', row => `<button type="button" class="record-link" data-view-asset="${escape(row.id)}">${text(row.title)}</button>`),
+        field('Type', row => escape(label(row.asset_type))),
         field('Status', row => badge(row.status)), field('Release', row => badge(row.publication_status)),
         field('Street team', row => text(row.include_in_street_team_downloads ? label(row.download_scope || 'included') : '—')),
+        field('Events', row => (scope.eventsByAsset.get(row.id) || []).map(link =>
+          eventButton(scope.eventById.get(link.event_id))).join(' · ') || '—'),
       ],
     };
     case 'tours': return {
       rows: scope.tours, date: row => row.start_date, status: row => row.status,
       columns: [
-        field('Tour', row => text(row.name)), field('Start', row => text(row.start_date)),
+        field('Tour', row => manageButton('tours', row, row.name)), field('Start', row => text(row.start_date)),
         field('End', row => text(row.end_date)), field('Status', row => badge(row.status)),
         field('Publication', row => badge(row.publication_status)),
       ],
@@ -290,7 +444,7 @@ function recordList(scope) {
       return {
         rows: scope[state.screen], status, search: row => join(row.name, row.city, row.region, label(type(row))),
         columns: [
-          field('Name', row => text(row.name)), field('Location', row => text(join(row.city, row.region))),
+          field('Name', row => manageButton(state.screen, row, row.name)), field('Location', row => text(join(row.city, row.region))),
           field('Type', row => escape(label(type(row)))), field('Status', row => badge(status(row))),
           field('Links', row => [link(row.website_url, 'Website'), link(row.instagram_url, 'Instagram'),
             link(row.facebook_url, 'Facebook'), link(row.tiktok_url, 'TikTok'), link(row.spotify_url, 'Spotify')].filter(Boolean).join(' · ') || '—'),
@@ -322,7 +476,9 @@ function renderList(scope) {
     }
     return sort.value === 'name-desc' ? bName.localeCompare(aName) : aName.localeCompare(bName);
   });
-  return table(screenInfo[state.screen][0], filtered, columns, 'No records match these filters.');
+  const managed = managedScreens[state.screen];
+  const actions = managed ? [field('Actions', row => manageButton(managed[0], row, name(row), true))] : [];
+  return table(screenInfo[state.screen][0], filtered, [...columns, ...actions], 'No records match these filters.');
 }
 
 function render() {
@@ -333,10 +489,20 @@ function render() {
     if (button.dataset.screen === state.screen) button.setAttribute('aria-current', 'page');
     else button.removeAttribute('aria-current');
   }
-  $('client').disabled = !state.data;
-  $('controls').hidden = !state.data || state.screen === 'dashboard';
+  const managing = state.screen === 'records';
+  $('client').disabled = !state.data || managing;
+  const managed = managedScreens[state.screen];
+  $('new-screen-record').hidden = !managed;
+  if (managed) $('new-screen-record').textContent = `New ${managed[1]}`;
+  $('back-to-screen').hidden = !managing || !state.returnScreen;
+  if (managing && state.returnScreen) {
+    $('back-to-screen').textContent = state.returnEvent ? 'Back to event' : `Back to ${screenInfo[state.returnScreen][0]}`;
+  }
+  $('controls').hidden = !state.data || state.screen === 'dashboard' || managing;
+  $('records').hidden = !managing;
+  $('results').hidden = managing;
   $('past-label').hidden = state.screen !== 'events';
-  if (!state.data) return;
+  if (!state.data || managing) return;
   const scope = inClientScope(state.data, state.scope);
   $('results').innerHTML = state.screen === 'dashboard' ? renderDashboard(scope) : renderList(scope);
 }
@@ -347,42 +513,152 @@ function detailFields(fields) {
     `<dt>${escape(title)}</dt><dd>${escape(value)}</dd>`).join('')}</dl>` : '';
 }
 
-function detailList(title, items) {
-  return `<section><h3>${escape(title)}</h3>${items.length
-    ? `<ul>${items.map(item => `<li>${item}</li>`).join('')}</ul>` : '<p>No records linked.</p>'}</section>`;
+function detailList(title, items, actions = '', actionsFirst = false) {
+  const records = items.length ? `<ul>${items.map(item => `<li>${item}</li>`).join('')}</ul>` : '<p>No records linked.</p>';
+  return `<section><h3>${escape(title)}</h3>${actionsFirst ? actions + records : records + actions}</section>`;
 }
 
-function openEvent(id) {
+function eventEditButton(table, name, recordId) {
+  if (!state.authorized) return '';
+  return ` <button type="button" class="${recordId ? 'record-link' : ''}" data-event-editor="${table}"
+    ${recordId ? `data-editor-id="${escape(recordId)}" aria-label="Edit ${escape(name)}"` : ''}>${recordId ? 'Edit' : escape(name)}</button>`;
+}
+
+function eventDetachButton(table, id, name) {
+  if (!state.authorized || !state.canDetachRelationships) return '';
+  return ` <button type="button" class="record-link" data-detach-relationship="${table}"
+    data-related-id="${escape(id)}" aria-label="Remove ${escape(name)} from event">Remove from event</button>`;
+}
+
+function assetCard(asset, association) {
+  if (!asset) return 'Asset unavailable';
+  const description = join(label(asset.status), label(association?.usage_role),
+    association?.is_primary && 'Primary');
+  return `<div class="asset-card" data-preview-asset="${escape(asset.id)}">
+    <a class="asset-preview" target="_blank" rel="noopener noreferrer" hidden><img width="74" height="99" loading="lazy" referrerpolicy="no-referrer" alt="${escape(asset.alt_text || asset.title)}"></a>
+    <div><strong>${text(asset.title)}</strong> <span class="count">${text(description)}</span>
+      ${association && state.authorized ? `<div class="actions">
+        <button type="button" class="record-link" data-view-asset="${escape(asset.id)}">View asset</button>
+        ${eventDetachButton('event_assets', asset.id, asset.title)}
+      </div>` : ''}</div>
+  </div>`;
+}
+
+function assetBase(asset) {
+  const organization = state.data?.organizationById.get(asset.organization_id);
+  if (organization && Object.hasOwn(state.assetBaseUrls || {}, organization.slug)) return state.assetBaseUrls[organization.slug];
+  const siteUrls = new Set((state.data?.websites || []).filter(site => site.organization_id === asset.organization_id)
+    .map(site => httpUrl(site.website_url)).filter(url => url.startsWith('https:')).map(url => new URL(url).origin));
+  return siteUrls.size === 1 ? [...siteUrls][0] : '';
+}
+
+async function loadAssetThumbnails(container) {
+  const workspace = state.data;
+  const client = state.client;
+  for (const card of container.querySelectorAll('[data-preview-asset]')) {
+    if (card.dataset.previewStarted) continue;
+    card.dataset.previewStarted = 'true';
+    const asset = workspace?.assetById.get(card.dataset.previewAsset);
+    if (!asset) continue;
+    const preview = card.querySelector('.asset-preview');
+    const image = preview.querySelector('img');
+    const { urls, storageImage } = assetImageCandidates(asset, assetBase(asset));
+    let checkedStorage = false;
+    async function showNext() {
+      let url = urls.shift();
+      if (!url && !checkedStorage) {
+        checkedStorage = true;
+        if (storageImage) url = await assetStoragePreview(client, asset).catch(() => '');
+      }
+      if (!card.isConnected) return;
+      if (!url) {
+        preview.hidden = true;
+        preview.removeAttribute('href');
+        return;
+      }
+      preview.href = url;
+      preview.hidden = false;
+      image.src = url;
+    }
+    image.addEventListener('error', () => void showNext());
+    void showNext();
+  }
+}
+
+function eventPanel(section, content) {
+  return `<div id="event-panel-${section}" role="tabpanel" aria-labelledby="event-tab-${section}"
+    tabindex="0" hidden>${content}</div>`;
+}
+
+function switchEventSection(section, focus = false) {
+  const panel = $(`event-panel-${section}`);
+  if (!panel) return;
+  state.eventSection = section;
+  for (const tab of $('event-tabs').querySelectorAll('[data-event-tab]')) {
+    const selected = tab.dataset.eventTab === section;
+    tab.setAttribute('aria-selected', String(selected));
+    tab.tabIndex = selected ? 0 : -1;
+    $(tab.getAttribute('aria-controls')).hidden = !selected;
+    if (selected && focus) tab.focus();
+  }
+  $('inspector-content').scrollTop = 0;
+  if (section === 'media') void loadAssetThumbnails(panel);
+}
+
+function openEvent(id, message = '', section = state.inspectedEvent === id ? state.eventSection : 'overview') {
   const data = state.data;
   const event = data?.eventById.get(id);
   if (!event) return;
+  state.inspectedEvent = id;
+  state.inspectedAsset = null;
+  state.assetReturnEvent = null;
+  state.eventDraft = null;
+  $('event-tabs').hidden = false;
+  $('edit-event').hidden = !state.authorized;
+  $('manage-inspected').hidden = !state.authorized;
   const venue = data.venueById.get(event.venue_id);
   const timezone = event.timezone || venue?.timezone || undefined;
   $('inspector-title').textContent = event.name;
   $('inspector-subtitle').textContent = join(event.event_date, venueLabel(venue));
   const lineup = [...(data.lineupByEvent.get(id) || [])]
     .sort((a, b) => (a.billing_order ?? Infinity) - (b.billing_order ?? Infinity))
-    .map(row => escape(join(data.artistById.get(row.artist_id)?.name, label(row.role), label(row.appearance_status),
-      row.announcement_at && `Announces ${clock(row.announcement_at, timezone)}`)));
+    .map(row => {
+      const name = data.artistById.get(row.artist_id)?.name || 'lineup entry';
+      return escape(join(name, label(row.role), label(row.appearance_status),
+        row.announcement_at && `Announces ${clock(row.announcement_at, timezone)}`))
+        + eventEditButton('event_artists', name, row.id) + eventDetachButton('event_artists', row.artist_id, name);
+    });
   const tickets = [...(data.ticketsByEvent.get(id) || [])].sort((a, b) => Number(b.is_primary) - Number(a.is_primary))
-    .map(row => join(link(row.url, row.label || row.provider || 'Ticket link') || text(row.label || row.provider),
-      escape(label(row.status)), row.is_public ? 'Public' : 'Private', row.sale_start_at && escape(`Sale starts ${clock(row.sale_start_at, timezone)}`),
-      row.sale_end_at && escape(`Sale ends ${clock(row.sale_end_at, timezone)}`)));
+    .map((row, index) => {
+      const name = row.label || row.provider || `Ticket link ${index + 1}`;
+      const summary = join(link(row.url, name) || text(name), escape(label(row.status)), row.is_public ? 'Public' : 'Private',
+        row.sale_start_at && escape(`Sale starts ${clock(row.sale_start_at, timezone)}`),
+        row.sale_end_at && escape(`Sale ends ${clock(row.sale_end_at, timezone)}`));
+      const edit = state.authorized ? ` <button class="record-link" type="button" data-ticket="${escape(row.id)}"
+        aria-label="Edit ticket link ${index + 1}">Edit</button>` : '';
+      return summary + edit;
+    });
   const publications = (data.publicationsByEvent.get(id) || []).map(row => {
     const site = data.websiteById.get(row.website_id);
     return escape(join(site?.name, label(row.status), row.title_override && `Title: ${row.title_override}`,
       row.is_featured && 'Featured', row.publish_at && clock(row.publish_at, site?.default_timezone),
-      row.unpublish_at && `Unpublishes ${clock(row.unpublish_at, site?.default_timezone)}`));
+      row.unpublish_at && `Unpublishes ${clock(row.unpublish_at, site?.default_timezone)}`))
+      + eventEditButton('event_publications', site?.name || 'website destination', row.id);
   });
-  const assets = (data.assetsByEvent.get(id) || []).map(row => {
-    const asset = data.assetById.get(row.asset_id);
-    return escape(join(asset?.title, label(asset?.status), label(row.usage_role), row.is_primary && 'Primary'));
+  const assets = (data.assetsByEvent.get(id) || []).map(row => assetCard(data.assetById.get(row.asset_id), row));
+  const genres = (data.genresByEvent.get(id) || []).map(row => {
+    const name = data.genreById.get(row.genre_id)?.name || 'genre';
+    return escape(name) + eventDetachButton('event_genres', row.genre_id, name);
   });
-  const associations = [
-    ...(data.promotersByEvent.get(id) || []).map(row => escape(join(data.promoterById.get(row.promoter_id)?.name, label(row.role)))),
-    ...(data.toursByEvent.get(id) || []).map(row => escape(join(data.tourById.get(row.tour_id)?.name, row.is_primary && 'Primary tour'))),
-  ];
-  $('inspector-content').innerHTML = `<section>${detailFields([
+  const promoters = (data.promotersByEvent.get(id) || []).map(row => {
+    const name = data.promoterById.get(row.promoter_id)?.name || 'promoter';
+    return escape(join(name, label(row.role))) + eventDetachButton('event_promoters', row.promoter_id, name);
+  });
+  const tours = (data.toursByEvent.get(id) || []).map(row => {
+    const name = data.tourById.get(row.tour_id)?.name || 'tour';
+    return escape(join(name, row.is_primary && 'Primary tour')) + eventDetachButton('event_tours', row.tour_id, name);
+  });
+  const overview = `<section><h3>Event details</h3>${detailFields([
     ['Client', data.organizationById.get(event.organization_id)?.name],
     ['Booking', label(event.status)], ['Global approval', label(event.publication_status)],
     ['Verification', label(event.verification_status)], ['Event type', label(event.event_type)],
@@ -393,11 +669,529 @@ function openEvent(id) {
     ['Original date', event.is_rescheduled && event.original_event_date],
     ['Cancellation', event.status === 'cancelled' && event.cancellation_message],
     ['Description', event.short_description],
-  ])}${httpUrl(event.info_url) ? `<p>${link(event.info_url, 'Event information')}</p>` : ''}</section>
-    ${detailList('Lineup', lineup)}${detailList('Tickets', tickets)}${detailList('Website destinations', publications)}
-    ${detailList('Promotional assets', assets)}${detailList('Promoters and tours', associations)}`;
-  $('inspector').showModal();
+  ])}${httpUrl(event.info_url) ? `<p>${link(event.info_url, 'Event information')}</p>` : ''}</section>`;
+  const lineupPanel = detailList('Lineup', lineup,
+    `<div class="detail-actions">${eventEditButton('event_artists', 'Add artist to lineup')}</div>`, true)
+    + detailList('Genres', genres, `<div class="detail-actions">${eventEditButton('event_genres', 'Add genre')}</div>`, true)
+    + detailList('Promoters', promoters, `<div class="detail-actions">${eventEditButton('event_promoters', 'Add promoter')}</div>`, true)
+    + detailList('Tours', tours, `<div class="detail-actions">${eventEditButton('event_tours', 'Add tour')}</div>`, true);
+  const ticketPanel = detailList('Tickets', tickets, state.authorized
+    ? '<div class="detail-actions"><button id="add-ticket" type="button">Add ticket link</button></div>' : '', true);
+  const publishingPanel = detailList('Website destinations', publications,
+    `<div class="detail-actions">${eventEditButton('event_publications', 'Add website destination')}</div>`, true);
+  const mediaPanel = detailList('Promotional assets', assets, state.authorized
+    ? `<div class="actions detail-actions">
+        <button id="upload-asset" type="button" class="primary">Upload asset</button>
+        <button id="attach-asset" type="button">Attach existing</button>
+        ${assets.length && !state.canDetachRelationships && state.localSetup ? '<button id="setup-detach" type="button">Enable attachment removal</button>' : ''}
+      </div>` : '', true);
+  const notesPanel = `<section><h3>Notes and tasks</h3><div class="actions detail-actions">
+      ${eventEditButton('internal_notes', 'Add note')}${eventEditButton('tasks', 'Add task')}
+    </div></section>`;
+  $('inspector-content').innerHTML = `${message ? `<p class="save-status" role="status">${escape(message)}</p>` : ''}
+    ${eventPanel('overview', overview)}${eventPanel('lineup', lineupPanel)}${eventPanel('tickets', ticketPanel)}
+    ${eventPanel('media', mediaPanel)}${eventPanel('publishing', publishingPanel)}${eventPanel('notes', notesPanel)}`;
+  switchEventSection(section);
+  if (!$('inspector').open) $('inspector').showModal();
 }
+
+function openAsset(id, returnEvent = null) {
+  const asset = state.data?.assetById.get(id);
+  if (!asset) return;
+  state.inspectedEvent = null;
+  state.inspectedAsset = id;
+  state.assetReturnEvent = returnEvent;
+  $('event-tabs').hidden = true;
+  $('edit-event').hidden = true;
+  $('manage-inspected').hidden = !state.authorized;
+  $('inspector-title').textContent = asset.title;
+  $('inspector-subtitle').textContent = join(label(asset.asset_type), label(asset.publication_status));
+  const linked = (state.data.eventsByAsset.get(id) || []).map(row => eventButton(state.data.eventById.get(row.event_id)));
+  const approvedUrl = asset.publication_status === 'published' && asset.status === 'ready'
+    && asset.storage_bucket === 'public-media' && asset.storage_path;
+  const fileAvailable = Boolean(asset.storage_path || asset.external_url || asset.preview_url || asset.download_url);
+  $('inspector-content').innerHTML = (returnEvent ? '<button id="back-to-event-media" type="button">Back to event media</button>' : '')
+    + assetCard(asset) +
+    `<div class="actions detail-actions">
+      ${fileAvailable ? '<button id="copy-asset-file" type="button">Copy file link</button>' : ''}
+      ${approvedUrl ? '<button id="copy-public-asset" type="button">Copy approved public URL</button>' : ''}
+      <span id="asset-file-result" role="status"></span>
+    </div>` + detailList('Linked events', linked);
+  if (!$('inspector').open) $('inspector').showModal();
+  void loadAssetThumbnails($('inspector-content'));
+}
+
+async function showAssetFile(button, copy = false) {
+  const asset = state.data?.assetById.get(state.inspectedAsset);
+  const result = $('asset-file-result');
+  if (!asset || !result) return;
+  button.disabled = true;
+  try {
+    const url = asset.storage_path ? await assetStoragePreview(state.client, asset)
+      : [asset.external_url, asset.preview_url, asset.download_url].map(value => assetLinkUrl(value, assetBase(asset))).find(Boolean);
+    if (!result.isConnected) return;
+    if (!url) throw new Error('The file is unavailable.');
+    result.innerHTML = link(url, 'Open file');
+    try {
+      await navigator.clipboard.writeText(url);
+      result.insertAdjacentText('afterbegin', `${copy ? 'Public URL' : 'File link'} copied. `);
+    } catch {
+      const manual = document.createElement('input');
+      manual.readOnly = true;
+      manual.value = url;
+      manual.setAttribute('aria-label', 'File link to copy');
+      result.prepend(manual);
+      manual.focus();
+      manual.select();
+      let copied = false;
+      try { copied = document.execCommand('copy'); } catch { /* A selected link remains available. */ }
+      if (copied) {
+        manual.remove();
+        button.focus();
+        result.prepend(`${copy ? 'Public URL' : 'File link'} copied. `);
+      } else result.prepend('Press Ctrl+C to copy. ');
+    }
+  } catch (error) {
+    if (result.isConnected) result.textContent = 'The file link could not be retrieved.';
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function openManagement(table, id, mode, context = null) {
+  if (!state.authorized) return;
+  if (table === 'events' && (mode === 'new' || mode === 'edit')) {
+    launchEventEditor(id);
+    return;
+  }
+  if ($('inspector').open) {
+    if (!canLeaveEventEdit()) return;
+    $('inspector').close();
+  }
+  if (state.screen !== 'records') state.returnScreen = state.screen;
+  state.returnEvent = context?.value || null;
+  state.screen = 'records';
+  render();
+  const entry = mode ? {
+    mode, exit: returnFromRecords, organizationId: context ? context.organizationId : state.scope,
+    label: context ? eventEditors[table] : managedScreens[state.returnScreen]?.[1],
+  } : {};
+  void records.show(table, id ? { id } : undefined, context, '', entry);
+  $('screen-title').focus();
+}
+
+function returnFromRecords() {
+  if (!state.returnScreen) return;
+  const eventId = state.returnEvent;
+  state.screen = state.returnScreen;
+  state.returnScreen = null;
+  state.returnEvent = null;
+  records.reset();
+  render();
+  $('screen-title').focus();
+  if (eventId && state.data?.eventById.has(eventId)) {
+    openEvent(eventId);
+    const generation = state.generation;
+    void state.recordRefresh?.then(() => {
+      if (state.generation === generation && state.inspectedEvent === eventId
+          && $('inspector').open && !state.eventDraft) openEvent(eventId);
+    });
+  }
+}
+
+function launchEventEditor(id, action) {
+  if (!state.authorized) return;
+  const inspector = $('inspector');
+  if (inspector.open && !canLeaveEventEdit()) return;
+  state.editorReturnEvent = inspector.open && state.inspectedEvent === id ? id : null;
+  if (inspector.open) inspector.close();
+  void unifiedEditor.open(id, action);
+}
+
+function canLeaveEventEdit() {
+  return !state.eventDraft?.saving
+    && (!state.eventDraft?.dirty || confirm('Discard unsaved event changes?'));
+}
+
+
+async function saveInspectorDraft(form, draft, save, message, focusId) {
+  const status = form.querySelector('.save-status');
+  draft.saving = true;
+  form.querySelector('fieldset').disabled = true;
+  form.querySelectorAll('button').forEach(button => { button.disabled = true; });
+  $('close-inspector').disabled = true;
+  status.textContent = 'Saving changes…';
+  status.classList.remove('error');
+  try {
+    await save();
+    if (state.eventDraft !== draft) return;
+    state.request?.abort();
+    render();
+    openEvent(draft.event.id, message);
+    $(focusId)?.focus();
+  } catch (error) {
+    if (state.eventDraft === draft) {
+      status.textContent = error.message;
+      status.classList.add('error');
+    }
+  } finally {
+    draft.saving = false;
+    form.querySelector('fieldset').disabled = false;
+    form.querySelectorAll('button').forEach(button => { button.disabled = false; });
+    $('close-inspector').disabled = false;
+  }
+}
+
+const ticketStatuses = ['available', 'coming_soon', 'sold_out', 'sales_ended', 'inactive', 'unknown'];
+
+function beginTicketEdit(ticketId) {
+  const event = state.data?.eventById.get(state.inspectedEvent);
+  if (!event || !state.authorized) return;
+  const links = state.data.ticketsByEvent.get(event.id) || [];
+  const ticket = ticketId ? links.find(row => row.id === ticketId) :
+    { id: crypto.randomUUID(), updated_at: null, status: 'available', is_public: false };
+  if (!ticket) return;
+  const draft = { event, dirty: false, saving: false };
+  state.eventDraft = draft;
+  $('edit-event').hidden = true;
+  $('event-tabs').hidden = true;
+  $('inspector-content').innerHTML = `<h3>${ticketId ? 'Edit ticket link' : 'Add ticket link'}</h3>
+    <p id="ticket-notice">Public links can appear on approved websites when ticket sales are open.</p>
+    <form id="ticket-edit" aria-describedby="ticket-notice">
+      <fieldset class="event-fields">
+        <label class="full-field">Ticket URL<input name="url" type="url" required value="${escape(ticket.url)}"></label>
+        <label>Label<input name="label" type="text" value="${escape(ticket.label)}"></label>
+        <label>Availability<select name="status">${ticketStatuses.map(value =>
+          `<option value="${value}" ${ticket.status === value ? 'selected' : ''}>${label(value)}</option>`).join('')}</select></label>
+        <label class="checkbox full-field"><input name="is_public" type="checkbox" ${ticket.is_public ? 'checked' : ''}> Show on approved websites</label>
+      </fieldset>
+      <div class="actions"><button class="primary" type="submit">Save ticket link</button>
+        <button id="cancel-ticket" type="button">Cancel</button></div>
+      <p class="save-status" role="status" aria-live="polite"></p>
+    </form>`;
+  const form = $('ticket-edit');
+  form.addEventListener('input', () => { draft.dirty = true; });
+  $('cancel-ticket').addEventListener('click', () => {
+    if (canLeaveEventEdit()) {
+      openEvent(event.id);
+      $('add-ticket')?.focus();
+    }
+  });
+  form.addEventListener('submit', async submission => {
+    submission.preventDefault();
+    if (state.eventDraft !== draft || draft.saving || !state.authorized) return;
+    const values = new FormData(form);
+    const url = httpUrl(values.get('url').trim());
+    if (!url) {
+      const status = form.querySelector('.save-status');
+      status.textContent = 'Enter a ticket URL starting with https:// or http://.';
+      status.classList.add('error');
+      return;
+    }
+    const changes = { url, label: values.get('label').trim() || null, status: values.get('status'), is_public: values.has('is_public') };
+    await saveInspectorDraft(form, draft, async () => {
+      const saved = await saveTicketLink(state.client, event.id, ticket, changes);
+      if (state.eventDraft !== draft) return;
+      const current = state.data.ticketsByEvent.get(event.id) || [];
+      state.data.ticketsByEvent.set(event.id, [...current.filter(row => row.id !== saved.id), saved]);
+    }, 'Ticket link saved to TVTT Core.', 'add-ticket');
+  });
+  form.elements.url.focus();
+}
+
+$('inspector-content').addEventListener('click', event => {
+  const button = event.target.closest('button');
+  if (button?.id === 'add-ticket' || button?.dataset.ticket) beginTicketEdit(button.dataset.ticket);
+  if (button?.id === 'attach-asset' || button?.id === 'upload-asset') beginAssetEdit(button.id);
+  if (button?.dataset.viewAsset) openAsset(button.dataset.viewAsset, state.inspectedEvent);
+  if (button?.id === 'back-to-event-media' && state.assetReturnEvent) {
+    openEvent(state.assetReturnEvent, '', 'media');
+    $('event-tab-media').focus();
+  }
+  if (button?.id === 'setup-detach') void showAttachmentSetup();
+  if (button?.dataset.detachRelationship) beginEventDetach(button.dataset.detachRelationship, button.dataset.relatedId);
+  if (button?.dataset.eventEditor && state.inspectedEvent && eventEditors[button.dataset.eventEditor]) {
+    const current = state.data.eventById.get(state.inspectedEvent);
+    if (current) {
+      if (button.dataset.eventEditor === 'event_tours') {
+        launchEventEditor(current.id, 'tours');
+        return;
+      }
+      const target = button.dataset.editorId;
+      openManagement(button.dataset.eventEditor, target, target ? 'edit' : 'new', {
+        key: 'event_id', value: current.id, name: current.name, parent: 'events', organizationId: current.organization_id,
+      });
+    }
+  }
+  if (button?.dataset.event) openEvent(button.dataset.event);
+  if (button?.id === 'copy-asset-file' || button?.id === 'copy-public-asset') {
+    void showAssetFile(button, button.id === 'copy-public-asset');
+  }
+});
+
+const detachMigrationPath = './supabase/proposals/001_detach_relationship.sql';
+
+async function showAttachmentSetup() {
+  const eventId = state.inspectedEvent;
+  if (!eventId || !state.authorized || state.canDetachRelationships) return;
+  $('event-tabs').hidden = true;
+  $('edit-event').hidden = true;
+  $('manage-inspected').hidden = true;
+  const editor = `https://supabase.com/dashboard/project/${state.projectRef}/sql/new`;
+  const content = $('inspector-content');
+  content.innerHTML = `<section class="attachment-setup" aria-labelledby="attachment-setup-title">
+    <h3 id="attachment-setup-title" tabindex="-1">Enable attachment removal</h3>
+    <p>A one-time setup in Supabase lets administrators remove an attachment from an event while keeping the file and its other links.</p>
+    <ol>
+      <li>Copy the setup SQL.</li>
+      <li>Open this project's SQL Editor, paste the SQL into a new query, and click <strong>Run</strong>.</li>
+      <li>Return here and click <strong>Check setup</strong>.</li>
+    </ol>
+    <div class="actions detail-actions">
+      <button id="copy-detach-sql" class="primary" type="button" disabled>Copy setup SQL</button>
+      <a class="button-link" href="${escape(editor)}" target="_blank" rel="noopener noreferrer">Open Supabase SQL Editor</a>
+      <button id="check-detach-setup" type="button">Check setup</button>
+      <button id="cancel-detach-setup" type="button">Back to media</button>
+    </div>
+    <p id="detach-setup-status" role="status">Loading setup SQL…</p>
+    <details id="detach-sql-details" hidden><summary>View setup SQL</summary>
+      <label for="detach-sql-source">Setup SQL</label>
+      <textarea id="detach-sql-source" rows="8" readonly spellcheck="false"></textarea>
+    </details>
+  </section>`;
+  $('attachment-setup-title').focus();
+  const status = $('detach-setup-status');
+  const copy = $('copy-detach-sql');
+  const source = $('detach-sql-source');
+  const check = $('check-detach-setup');
+  function isHere() {
+    return status.isConnected && $('inspector').open && state.authorized && state.inspectedEvent === eventId;
+  }
+  $('cancel-detach-setup').addEventListener('click', () => {
+    openEvent(eventId, '', 'media');
+    $('setup-detach')?.focus();
+  });
+  copy.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(source.value);
+      if (isHere()) status.textContent = 'SQL copied. Open the Supabase SQL Editor and paste it into a new query.';
+    } catch {
+      if (!isHere()) return;
+      $('detach-sql-details').open = true;
+      source.focus();
+      source.select();
+      status.textContent = 'The SQL is selected. Press Ctrl+C to copy it.';
+    }
+  });
+  check.addEventListener('click', async () => {
+    check.disabled = true;
+    status.textContent = 'Checking TVTT Core…';
+    try {
+      const enabled = await supportsRelationshipDetach(state.client);
+      if (!isHere()) return;
+      state.canDetachRelationships = enabled;
+      if (enabled) {
+        openEvent(eventId, 'Attachment removal is enabled.', 'media');
+        $('event-tab-media').focus();
+      } else {
+        status.textContent = 'Attachment removal is still unavailable. Run the setup SQL in this project, then check again.';
+      }
+    } finally {
+      check.disabled = false;
+    }
+  });
+  try {
+    const response = await fetch(detachMigrationPath, { signal: AbortSignal.timeout(10000) });
+    if (!response.ok) throw new Error('Setup SQL unavailable');
+    const sql = await response.text();
+    if (!isHere()) return;
+    source.value = sql;
+    $('detach-sql-details').hidden = false;
+    copy.disabled = false;
+    if (!check.disabled) status.textContent = '';
+  } catch {
+    if (isHere() && !check.disabled) status.textContent = 'Could not load the setup SQL. Return to Media and try again.';
+  }
+}
+
+function beginEventDetach(table, linkedId) {
+  if (!state.authorized || !state.canDetachRelationships || !Object.hasOwn(eventRelationships, table)) return;
+  const [group, index] = eventRelationships[table];
+  const [, relatedKey] = relationshipKeys[table];
+  const event = state.data?.eventById.get(state.inspectedEvent);
+  const related = state.data?.[index].get(linkedId);
+  const row = state.data?.[group].get(event?.id)?.find(link => link[relatedKey] === linkedId);
+  if (!event || !related || !row) return;
+  const asset = table === 'event_assets';
+  const name = related.title || related.name;
+  const draft = { event, dirty: false, saving: false };
+  state.eventDraft = draft;
+  $('edit-event').hidden = true;
+  $('event-tabs').hidden = true;
+  $('inspector-content').innerHTML = `<h3>Remove ${asset ? 'asset' : 'link'} from event</h3>
+    <p id="detach-explanation">Remove <strong>${escape(name)}</strong> from this event?
+      ${asset ? 'The file, Media record, and other event attachments will remain.' : 'The linked record and its other associations will remain.'}</p>
+    <form id="event-detach" aria-describedby="detach-explanation">
+      <fieldset class="event-fields">
+        <div class="actions"><button type="submit">Remove from event</button>
+          <button type="button" id="cancel-detach">Cancel</button></div>
+      </fieldset>
+      <p class="save-status" role="status" aria-live="polite"></p>
+    </form>`;
+  $('cancel-detach').addEventListener('click', () => {
+    openEvent(event.id);
+    $(`event-tab-${state.eventSection}`).focus();
+  });
+  $('cancel-detach').focus();
+  $('event-detach').addEventListener('submit', async submission => {
+    submission.preventDefault();
+    if (state.eventDraft !== draft || draft.saving || !state.authorized) return;
+    await saveInspectorDraft(submission.currentTarget, draft, async () => {
+      await detachRecordRelationship(state.client, table, row);
+      if (state.eventDraft !== draft) return;
+      const current = state.data;
+      current[table] = current[table].filter(link => link.event_id !== event.id || link[relatedKey] !== linkedId);
+      current[group].set(event.id, (current[group].get(event.id) || []).filter(link => link[relatedKey] !== linkedId));
+      if (asset) current.eventsByAsset.set(linkedId,
+        (current.eventsByAsset.get(linkedId) || []).filter(link => link.event_id !== event.id));
+    }, asset ? 'Asset removed from this event.' : 'Link removed from this event.', `event-tab-${state.eventSection}`);
+  });
+}
+
+const mediaFileTypes = {
+  'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'application/pdf': 'pdf',
+};
+
+function beginAssetEdit(action) {
+  const event = state.data?.eventById.get(state.inspectedEvent);
+  if (!event || !state.authorized) return;
+  const uploads = action === 'upload-asset';
+  const draft = { event, dirty: false, saving: false, upload: null };
+  state.eventDraft = draft;
+  $('edit-event').hidden = true;
+  $('event-tabs').hidden = true;
+  const fields = uploads ? `
+    <label class="full-field">Asset file<input name="file" type="file" accept="${Object.keys(mediaFileTypes).join(',')}" required></label>
+    <label>Title<input name="title" type="text" required></label>
+    <label>Asset type<select name="type"><option value="flyer">Flyer</option><option value="photo">Photo</option>
+      <option value="logo">Logo</option><option value="social_graphic">Social graphic</option><option value="document">Document</option></select></label>`
+    : `<label>Search media<input name="search" type="search"></label><label>Asset<select name="asset" required></select></label>`;
+  const title = uploads ? 'Upload and attach asset' : 'Attach existing asset';
+  $('inspector-content').innerHTML = `<h3>${title}</h3>
+    <p id="asset-notice">${uploads ? 'Uploads stay in private storage and become reusable in Media.'
+      : 'Search Media for an asset to link to this event.'}</p>
+    <form id="asset-edit" aria-describedby="asset-notice">
+      <fieldset class="event-fields">${fields}</fieldset>
+      <div class="actions"><button class="primary" type="submit">${title}</button>
+        <button id="cancel-asset" type="button">Cancel</button></div>
+      <p class="save-status" role="status" aria-live="polite"></p>
+    </form>`;
+  const form = $('asset-edit');
+  if (!uploads) configureAssetPicker(form, event);
+  form.addEventListener('input', () => { draft.dirty = true; });
+  $('cancel-asset').addEventListener('click', () => {
+    if (canLeaveEventEdit()) {
+      openEvent(event.id);
+      $(action)?.focus();
+    }
+  });
+  form.addEventListener('submit', async submission => {
+    submission.preventDefault();
+    if (state.eventDraft !== draft || draft.saving || !state.authorized) return;
+    const values = new FormData(form);
+    if (uploads && !draft.upload) {
+      const file = values.get('file');
+      const title = values.get('title').trim();
+      const extension = mediaFileTypes[file.type];
+      if (!title || !extension || !file.size) {
+        const status = form.querySelector('.save-status');
+        status.textContent = 'Enter a title and select a JPEG, PNG, WebP, GIF or PDF file.';
+        status.classList.add('error');
+        return;
+      }
+      const id = crypto.randomUUID();
+      draft.upload = { id, file, title, type: values.get('type'), path: `control-room/${id}.${extension}` };
+      for (const key of ['file', 'title', 'type']) form.elements[key].disabled = true;
+    }
+    await saveInspectorDraft(form, draft, () => attachAssetFromForm(draft, values.get('asset')),
+      'Asset attached to this event.', action);
+  });
+  (uploads ? form.elements.file : form.elements.search).focus();
+}
+
+function configureAssetPicker(form, event) {
+  const alreadyLinked = new Set((state.data.assetsByEvent.get(event.id) || []).map(row => row.asset_id));
+  const assets = state.data.assets.filter(row => !alreadyLinked.has(row.id))
+    .sort((a, b) => a.title.localeCompare(b.title));
+  const picker = form.elements.asset;
+  function showMatches() {
+    const search = form.elements.search.value.trim().toLowerCase();
+    const matches = assets.filter(row => join(row.title, label(row.asset_type), state.data.organizationById.get(row.organization_id)?.name)
+      .toLowerCase().includes(search));
+    replaceOptions(picker, [option('', matches.length ? 'Choose an asset' : 'No assets match'),
+      ...matches.map(row => option(row.id, join(row.title, label(row.asset_type), state.data.organizationById.get(row.organization_id)?.name)))], picker.value);
+  }
+  form.elements.search.addEventListener('input', showMatches);
+  showMatches();
+}
+
+async function attachAssetFromForm(draft, selectedId) {
+  const event = draft.event;
+  const upload = draft.upload;
+  const assetId = upload?.id ?? selectedId;
+  if (upload && !upload.asset) {
+    upload.asset = await registerPrivateAsset(state.client, event, upload);
+    if (state.eventDraft !== draft) return;
+    state.data.assetById.set(assetId, upload.asset);
+    if (!state.data.assets.some(row => row.id === assetId)) state.data.assets.push(upload.asset);
+  }
+  let link;
+  try {
+    link = await attachEventAsset(state.client, event.id, assetId);
+  } catch (error) {
+    if (upload) throw new Error('The upload is in Media. Retry here or use Attach existing to link it to this event.');
+    throw error;
+  }
+  if (state.eventDraft !== draft) return;
+  const eventLinks = state.data.assetsByEvent.get(event.id) || [];
+  if (!eventLinks.some(row => row.asset_id === assetId)) state.data.assetsByEvent.set(event.id, [...eventLinks, link]);
+  const assetLinks = state.data.eventsByAsset.get(assetId) || [];
+  if (!assetLinks.some(row => row.event_id === event.id)) state.data.eventsByAsset.set(assetId, [...assetLinks, link]);
+}
+
+$('edit-event').addEventListener('click', () => launchEventEditor(state.inspectedEvent));
+$('event-tabs').addEventListener('click', event => {
+  const tab = event.target.closest('[data-event-tab]');
+  if (tab) switchEventSection(tab.dataset.eventTab, true);
+});
+$('event-tabs').addEventListener('keydown', event => {
+  const tabs = [...$('event-tabs').querySelectorAll('[data-event-tab]')];
+  const index = tabs.indexOf(event.target);
+  if (index < 0) return;
+  const movement = { ArrowLeft: (index + tabs.length - 1) % tabs.length,
+    ArrowRight: (index + 1) % tabs.length, Home: 0, End: tabs.length - 1 }[event.key];
+  if (movement === undefined) return;
+  event.preventDefault();
+  switchEventSection(tabs[movement].dataset.eventTab, true);
+});
+$('manage-inspected').addEventListener('click', () => {
+  if (state.inspectedAsset) openManagement('assets', state.inspectedAsset);
+  else if (state.inspectedEvent) openManagement('events', state.inspectedEvent);
+});
+$('close-inspector').addEventListener('click', () => {
+  if (canLeaveEventEdit()) $('inspector').close();
+});
+$('inspector').addEventListener('cancel', event => {
+  if (!canLeaveEventEdit()) event.preventDefault();
+});
+$('inspector').addEventListener('close', () => {
+  state.eventDraft = null;
+});
+window.addEventListener('beforeunload', event => {
+  if (!state.eventDraft?.dirty && !records.hasDraft() && !unifiedEditor.hasDraft()) return;
+  event.preventDefault();
+  event.returnValue = '';
+});
 
 $('sign-in').addEventListener('submit', async event => {
   event.preventDefault();
@@ -429,6 +1223,7 @@ $('sign-out').addEventListener('click', async event => {
     const { error } = await state.client.auth.signOut({ scope: 'local' });
     if (error) throw error;
     await applySession(null);
+    $('email').focus();
   } catch {
     if (state.authorized) workspaceStatus('Sign-out failed. Try again.', true);
     else authScreen('Sign-out failed. Try again.', { error: true, account: true });
@@ -437,16 +1232,50 @@ $('sign-out').addEventListener('click', async event => {
   }
 });
 
+function closeAccountOutside(event) {
+  const account = $('account');
+  if (account.open && !account.contains(event.target)) account.open = false;
+}
+
+document.addEventListener('click', closeAccountOutside);
+document.addEventListener('focusin', closeAccountOutside);
+$('account').addEventListener('keydown', event => {
+  if (event.key === 'Escape' && $('account').open) {
+    event.preventDefault();
+    $('account').open = false;
+    $('account-summary').focus();
+  }
+});
+
 $('retry-auth').addEventListener('click', start);
-$('refresh').addEventListener('click', refreshData);
+$('refresh').addEventListener('click', () => {
+  if (state.screen === 'records') void records.reload();
+  else void refreshData();
+});
+$('new-screen-record').addEventListener('click', () => openManagement(managedScreens[state.screen]?.[0], undefined, 'new'));
+$('back-to-screen').addEventListener('click', () => {
+  if (records.canLeave()) returnFromRecords();
+});
 $('client').addEventListener('change', event => {
   state.scope = event.target.value;
   state.limit = tableLimit;
   render();
+  renderAccount();
 });
 $('navigation').addEventListener('click', event => {
   const button = event.target.closest('[data-screen]');
   if (!button) return;
+  if (state.screen === 'records' && !records.canLeave()) return;
+  if (button.dataset.screen === 'records') {
+    state.returnScreen = null;
+    state.returnEvent = null;
+    state.screen = 'records';
+    render();
+    void records.show();
+    $('screen-title').focus();
+    return;
+  }
+  if (state.screen === 'records') records.reset();
   state.screen = button.dataset.screen;
   state.limit = tableLimit;
   $('search').value = '';
@@ -459,6 +1288,8 @@ $('results').addEventListener('click', event => {
   const button = event.target.closest('button');
   if (!button) return;
   if (button.dataset.event) openEvent(button.dataset.event);
+  if (button.dataset.manage) openManagement(button.dataset.manage, button.dataset.recordId, button.dataset.recordMode);
+  if (button.dataset.viewAsset) openAsset(button.dataset.viewAsset);
   if (button.dataset.queue) {
     state.queue = button.dataset.queue;
     state.limit = tableLimit;
