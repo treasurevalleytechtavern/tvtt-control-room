@@ -1,5 +1,7 @@
 import { recordTypes } from './record-fields.mjs';
 import { mountArtistDirectory } from './artist-directory.mjs';
+import { compareArtistNames } from './artist-sort-v1.mjs';
+import { nextSort, sortHeader, sortTableRows } from './table-sort.mjs';
 import { httpUrl, label } from './domain.mjs';
 import { detachRecordRelationship, relationshipKeys } from './core.mjs';
 
@@ -111,6 +113,7 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
   let limit = 75;
   let needle = '';
   let includePast = false;
+  let tableSort;
   let entryPoint = {};
   let requested = null;
 
@@ -152,6 +155,7 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
     version++;
     dirty = false;
     includePast = false;
+    tableSort = undefined;
     saving = false;
     rows = [];
     references = new Map();
@@ -164,7 +168,10 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
   async function show(next = table, target, context = null, message = '', entry = {}) {
     if (!getClient() || !recordTypes[next]) return;
     const token = ++version;
-    if (next !== table) includePast = false;
+    if (next !== table || context?.key !== filter?.key) {
+      includePast = false;
+      tableSort = undefined;
+    }
     table = next;
     filter = context;
     entryPoint = entry;
@@ -255,10 +262,20 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
     const all = rows.filter(row => (includePast || !isPastRecord?.(table, row, now))
       && [recordName(row), ...fields.map(key => showValue(getField(meta, key), row[key]))]
         .join(' ').toLowerCase().includes(needle.toLowerCase().trim()));
-    const slice = all.slice(0, limit);
+    const title = getField(meta, meta.title);
+    const active = tableSort?.column ?? (table === 'artists' || title?.ref === 'artists' ? 0 : null);
+    const sort = active === null ? null : tableSort ?? { column: active, direction: 'ascending' };
+    const field = active > 0 ? getField(meta, fields[active - 1]) : title;
+    const read = active === 0 ? recordName : row => {
+      const value = row[field.key];
+      if (value == null || value === '') return null;
+      return field.type === 'datetime' ? Date.parse(value) : field.type === 'number' ? Number(value) : showValue(field, value);
+    };
+    const compare = (active === 0 && table === 'artists') || field?.ref === 'artists' ? compareArtistNames : undefined;
+    const slice = (sort ? sortTableRows(all, read, sort.direction, compare) : all).slice(0, limit);
     root.querySelector('#record-table').innerHTML = slice.length ? `<p class="count" role="status">${slice.length} of ${all.length}</p>
       <div class="table-wrap" role="region" aria-label="${escape(meta.label)}" tabindex="0">
-      <table><thead><tr><th scope="col">Record</th>${fields.map(key => `<th scope="col">${escape(titleFor(key))}</th>`).join('')}
+      <table><thead><tr>${sortHeader('Record', 0, sort)}${fields.map((key, index) => sortHeader(escape(titleFor(key)), index + 1, sort)).join('')}
       ${detachable ? '<th scope="col">Actions</th>' : ''}</tr></thead>
       <tbody>${slice.map(row => `<tr><td><button type="button" class="record-link" data-record-action="view"
         data-record-key="${escape(identity(meta, row))}">${escape(recordName(row))}</button></td>${fields.map(key =>
@@ -414,7 +431,7 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
         const choices = [...(references.get(field.ref) || [])]
           .filter(([id, name]) => id === value || (name.toLowerCase().includes(needle)
             && (!isParentGenre || !invalidGenreParent(id, original?.id))))
-          .sort((a, b) => a[1].localeCompare(b[1]));
+          .sort((a, b) => field.ref === 'artists' ? compareArtistNames(a[1], b[1]) : a[1].localeCompare(b[1]));
         const placeholder = isParentGenre || choices.length ? (field.required ? 'Choose a record' : 'None') : 'No matching records';
         select.replaceChildren(new Option(placeholder, ''), ...choices.map(([id, name]) => new Option(name, id)));
         select.value = value || '';
@@ -622,6 +639,18 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
     else event.target.value = table;
   });
   root.addEventListener('click', async event => {
+    const header = event.target.closest('#record-table [data-sort-column]');
+    if (header) {
+      const column = Number(header.dataset.sortColumn);
+      const direction = header.closest('th').getAttribute('aria-sort');
+      const scroll = header.closest('.table-wrap').scrollLeft;
+      tableSort = nextSort({ column, direction }, column);
+      fillTable();
+      const replacement = root.querySelector(`#record-table [data-sort-column="${column}"]`);
+      replacement.closest('.table-wrap').scrollLeft = scroll;
+      replacement.focus({ preventScroll: true });
+      return;
+    }
     const button = event.target.closest('[data-record-action]');
     if (!button || !canLeave()) return;
     const action = button.dataset.recordAction;

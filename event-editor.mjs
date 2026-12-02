@@ -5,6 +5,7 @@ import { associatedArtists, associatedVenues, eligibleTours, suggestedWebsites, 
 import { httpUrl, indexArtistGenres, label, lineupGenreIds } from './domain.mjs';
 import { recordTypes } from './record-fields.mjs';
 import { directoryLink } from './directory-profiles.mjs';
+import { compareArtistNames } from './artist-sort-v1.mjs';
 
 const chars = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => chars[char]);
@@ -301,13 +302,14 @@ export function createEventEditor(dialog, { getClient, getScope, getSetupProject
     const fold = (title, content, open = false, key = title) => `<details class="draft-optional"
       data-draft-optional="${esc(key)}" ${open || work.optional.get(key) ? 'open' : ''}>
       <summary>${esc(title)}</summary>${content}</details>`;
-    function picker(name, values, attributes, selected = '', priority = [], emptyLabel = 'Choose…', creation = null) {
+    function picker(name, values, attributes, selected = '', priority = [], emptyLabel = 'Choose…', creation = null, artistPicker = false) {
       if (!work.pickerIds.has(attributes)) work.pickerIds.set(attributes, `draft-picker-${work.pickerIds.size}`);
       const id = work.pickerIds.get(attributes);
       const first = new Set(priority.map(row => row.id));
-      const options = values.map(row => ({ id: row.id, text: [row.name || row.title, row.city, row.region,
+      const options = values.map(row => ({ id: row.id, name: row.name, text: [row.name || row.title, row.city, row.region,
         ...(first.has(row.id) ? ['Client link'] : [])].filter(Boolean).join(' · ') }))
-        .sort((a, b) => Number(first.has(b.id)) - Number(first.has(a.id)) || a.text.localeCompare(b.text));
+        .sort((a, b) => Number(first.has(b.id)) - Number(first.has(a.id))
+          || (artistPicker ? compareArtistNames(a.name, b.name) : a.text.localeCompare(b.text)));
       pickers.set(id, options);
       const query = body.querySelector(`[data-search-picker="${id}"]`)?.value.trim().toLowerCase() || '';
       const matching = options.filter(item => item.id === selected || item.text.toLowerCase().includes(query));
@@ -325,7 +327,8 @@ export function createEventEditor(dialog, { getClient, getScope, getSetupProject
       const used = new Set(draft[section].map(row => row[key]));
       const labels = { promoters: 'promoter', tours: 'tour', genres: 'genre', assets: 'media asset', websites: 'website' };
       const creation = labels[registryName] ? { type: registryName, label: labels[registryName], section } : null;
-      return picker(name, candidates.filter(row => !used.has(row.id)), `data-add-link="${section}"`, '', priority, emptyLabel, creation);
+      return picker(name, candidates.filter(row => !used.has(row.id)), `data-add-link="${section}"`, '',
+        priority, emptyLabel, creation, registryName === 'artists');
     }
     function suggestion(section, rows) {
       if (!rows.length) return '';
@@ -359,7 +362,8 @@ export function createEventEditor(dialog, { getClient, getScope, getSetupProject
       ? `<div class="draft-directory-actions">${buttons.join('')}</div>` : '';
     const clientVenues = associatedVenues(directory, e.organization_id);
     const clientName = directory.organizations.find(row => row.id === e.organization_id)?.name;
-    const artists = associatedArtists(directory, e.organization_id).filter(artist => !draft.lineup.some(row => row.artist_id === artist.id));
+    const artists = associatedArtists(directory, e.organization_id).filter(artist => !draft.lineup.some(row => row.artist_id === artist.id))
+      .sort((a, b) => compareArtistNames(a.name, b.name));
     const displayName = (which, id) => {
       const found = registry(work, which).find(row => row.id === id);
       return found?.name || found?.title || 'Linked record';

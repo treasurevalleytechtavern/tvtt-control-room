@@ -58,6 +58,12 @@ Apply the [submissions migration](supabase/migrations/20261202000000_control_roo
 
 TVTT platform administrators can open **Genres** under **Shared registries** to edit a genre’s name, slug, description, or parent genre. Choose **None** to clear a parent.
 
+## Artist ordering and tables
+
+Alphabetical artist lists ignore leading standalone **A**, **An**, and **The**, capitalization, and decorative punctuation. Artist names display exactly as entered. Apply the shared comparator after any client or local grouping and keep event billing order as entered. Other TVTT sites can import `compareArtistNames(left, right)` from the versioned public module. [Shared artist sort module](https://app.treasurevalleytechtavern.com/artist-sort-v1.mjs)
+
+Choose a sortable table heading to change the order. Choose it again to reverse the order.
+
 ## Edit an event and connect a website
 
 Choose **New event** or **Edit** in Events. Event details, Lineup, and Tickets and admission start open. Expand the other sections to add promoters, descriptions and SEO, media, tours and genres, publishing, and private notes or sources. Add existing artists and venues from the registry or create missing ones inside the draft. **Save event** saves the draft and its links together once the event migration is enabled. Keep the editor open while working on an unsaved draft.

@@ -146,6 +146,13 @@ th, td { padding: .46rem .65rem; border-bottom: 1px solid var(--line); vertical-
 th { background: var(--raised); color: var(--muted); font-weight: 600; }
 tr:last-child td { border-bottom: 0; }
 tbody tr:hover { background: var(--raised); }
+.sortable-heading { padding: 0; }
+.sortable-heading button {
+  display: flex; align-items: center; gap: .4rem; width: 100%; padding: .46rem .65rem;
+  background: transparent; border: 0; border-radius: 0; text-align: left; font-weight: inherit; color: inherit;
+}
+.sortable-heading button:focus-visible { outline-offset: -2px; }
+.sortable-heading button:hover, .sortable-heading[aria-sort] button { color: var(--cyan); }
 td:first-child { min-width: 9rem; }
 .record-link { min-height: 0; white-space: normal; text-align: left; padding: 0; border: 0; background: none; color: var(--cyan); text-decoration: underline; text-underline-offset: .18em; }
 .empty, #workspace-status { padding: .65rem .75rem; border: 1px solid var(--line); background: var(--panel); border-radius: 6px; margin-bottom: .7rem; }

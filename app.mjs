@@ -8,6 +8,8 @@ import { createEventEditor } from './event-editor.mjs';
 import { recordTypes } from './record-fields.mjs';
 import { createMyAccount } from './my-account.mjs';
 import { readEmailLink } from './auth-flow.mjs';
+import { compareArtistNames } from './artist-sort-v1.mjs';
+import { bindTableSort, nextSort, sortHeader, sortTableRows } from './table-sort.mjs';
 
 const $ = id => document.getElementById(id);
 const escapes = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -37,6 +39,7 @@ const state = {
   client: null, user: null, platformAdmin: false, generation: 0, request: null, data: null,
   administratorStatus: 'checking', memberships: null, clientOrganizations: null, organizationAccessFailed: false,
   screen: 'dashboard', scope: '', queue: 'upcoming', limit: tableLimit,
+  tableSort: new Map(),
   inspectedEvent: null, eventDraft: null,
   inspectedAsset: null, assetBaseUrls: {}, canDetachRelationships: false, returnScreen: null, returnEvent: null,
   recordRefresh: null, projectRef: '', eventSection: 'overview', assetReturnEvent: null, editorReturnEvent: null,
@@ -367,6 +370,7 @@ function clearWorkspace() {
   state.organizationAccessFailed = false;
   state.scope = '';
   state.queue = 'upcoming';
+  state.tableSort.clear();
   state.screen = 'dashboard';
   state.limit = tableLimit;
   state.inspectedEvent = null;
@@ -691,9 +695,14 @@ function renderAccessDirectory(memberships, administrators, accounts, profiles) 
   });
   const directory = $('access-directory');
   directory.innerHTML = `<table aria-label="Authorized users and organization memberships"><thead><tr>
-    <th scope="col">Display name</th><th scope="col">Organization</th><th scope="col">Role</th>
-    <th scope="col">Status</th><th scope="col">Actions</th></tr></thead>
-    <tbody>${unassignedRows.join('')}${platformRows.join('')}${memberRows.join('')}</tbody></table>`;
+    ${['Display name', 'Organization', 'Role', 'Status'].map((title, column) => sortHeader(title, column)).join('')}
+    <th scope="col">Actions</th></tr></thead>
+    ${[unassignedRows, platformRows, memberRows].filter(rows => rows.length)
+      .map(rows => `<tbody>${rows.join('')}</tbody>`).join('')}</table>`;
+  const selectedText = cell => cell.querySelector('select')?.selectedOptions[0]?.text || cell.textContent.trim();
+  bindTableSort(directory.querySelector('table'), [
+    cell => cell.querySelector('[data-display-name]').textContent, selectedText, selectedText, selectedText,
+  ]);
   directory.hidden = !assigned.size && !unassigned.length;
   return { count: assigned.size + unassigned.length, needsAssignment: unassigned.filter(account => account.account_status === 'Confirmed').length };
 }
@@ -874,45 +883,55 @@ async function refreshData() {
 }
 
 const named = (row, field = 'name') => row[field] || '';
-const field = (title, render) => ({ title, render });
+const field = (title, render, sortValue, compare) => ({ title, render, sortValue, compare });
+const tableSortKey = () => state.screen === 'dashboard' ? `dashboard:${state.queue}` : state.screen;
 const eventGenreNames = (scope, id) => eventGenreIds(scope, id)
   .map(genreId => scope.genreById.get(genreId)?.name).filter(Boolean).sort((a, b) => a.localeCompare(b));
 
 function eventsTable(scope) {
+  const venue = row => venueLabel(scope.venueById.get(row.venue_id));
   return [
-    field('Event', row => eventButton(row)),
-    field('Date', row => text(row.event_date)),
-    field('Venue', row => text(venueLabel(scope.venueById.get(row.venue_id)))),
-    field('Booking', row => badge(row.status)),
-    field('Global approval', row => badge(row.publication_status)),
-    field('Verification', row => badge(row.verification_status)),
+    field('Event', row => eventButton(row), row => row.name),
+    field('Date', row => text(row.event_date), row => Date.parse(row.event_date)),
+    field('Venue', row => text(venue(row)), venue),
+    field('Booking', row => badge(row.status), row => row.status),
+    field('Global approval', row => badge(row.publication_status), row => row.publication_status),
+    field('Verification', row => badge(row.verification_status), row => row.verification_status),
   ];
 }
 
-function publishingTable(scope) {
+function publishingTable(scope, includeEventDate = false) {
+  const event = row => scope.eventById.get(row.event_id);
+  const site = row => scope.websiteById.get(row.website_id);
   return [
-    field('Event', row => eventButton(scope.eventById.get(row.event_id), row.title_override)),
-    field('Website', row => text(scope.websiteById.get(row.website_id)?.name)),
-    field('Global approval', row => badge(scope.eventById.get(row.event_id)?.publication_status)),
-    field('Website approval', row => badge(row.status)),
-    field('Publish time', row => text(clock(row.publish_at, scope.websiteById.get(row.website_id)?.default_timezone))),
-    field('Featured', row => text(row.is_featured ? 'Yes' : 'No')),
+    field('Event', row => eventButton(event(row), row.title_override), row => row.title_override || event(row)?.name),
+    ...(includeEventDate ? [field('Event date', row => text(event(row)?.event_date), row => Date.parse(event(row)?.event_date))] : []),
+    field('Website', row => text(site(row)?.name), row => site(row)?.name),
+    field('Global approval', row => badge(event(row)?.publication_status), row => event(row)?.publication_status),
+    field('Website approval', row => badge(row.status), row => row.status),
+    field('Publish time', row => text(clock(row.publish_at, site(row)?.default_timezone)), row => Date.parse(row.publish_at)),
+    field('Featured', row => text(row.is_featured ? 'Yes' : 'No'), row => Number(Boolean(row.is_featured))),
   ];
 }
 
+const taskPriorityOrder = new Map(recordTypes.tasks.fields.find(item => item.key === 'priority').choices.map((value, index) => [value, index]));
 const taskFields = [
-  field('Task', row => manageButton('tasks', row, row.title)),
-  field('Type', row => escape(label(row.task_type))),
-  field('Status', row => badge(row.status)),
-  field('Priority', row => badge(row.priority)),
-  field('Due', row => text(clock(row.due_at))),
+  field('Task', row => manageButton('tasks', row, row.title), row => row.title),
+  field('Type', row => escape(label(row.task_type)), row => row.task_type),
+  field('Status', row => badge(row.status), row => row.status),
+  field('Priority', row => badge(row.priority), row => taskPriorityOrder.get(row.priority)),
+  field('Due', row => text(clock(row.due_at)), row => Date.parse(row.due_at)),
 ];
-const taskFieldsFor = scope => [...taskFields, field('Event', row => eventButton(scope.eventById.get(row.event_id)))];
+const taskFieldsFor = scope => [...taskFields, field('Event', row => eventButton(scope.eventById.get(row.event_id)),
+  row => scope.eventById.get(row.event_id)?.name)];
 
-function table(title, rows, fields, emptyMessage) {
+function table(title, rows, fields, emptyMessage, sort) {
   if (!rows.length) return `<p class="empty">${escape(emptyMessage)}</p>`;
-  const headers = fields.map(col => `<th scope="col">${escape(col.title)}</th>`).join('');
-  const data = rows.slice(0, state.limit).map(row =>
+  const headers = fields.map((col, index) => col.sortValue
+    ? sortHeader(escape(col.title), index, sort) : `<th scope="col">${escape(col.title)}</th>`).join('');
+  const selected = fields[sort?.column];
+  const ordered = selected?.sortValue ? sortTableRows(rows, selected.sortValue, sort.direction, selected.compare) : rows;
+  const data = ordered.slice(0, state.limit).map(row =>
     `<tr>${fields.map(col => `<td>${col.render(row)}</td>`).join('')}</tr>`).join('');
   const shown = Math.min(state.limit, rows.length);
   return `<div class="table-heading"><h2 id="table-title">${escape(title)}</h2><span class="count" role="status">${shown} of ${rows.length}</span></div>
@@ -931,23 +950,23 @@ function renderDashboard(scope) {
     scheduled: 'Upcoming event, confirmed artist, and website dates. Website dates can still require approval.',
   };
   let columns = eventsTable(scope);
-  if (state.queue === 'publications') columns = publishingTable(scope);
+  if (state.queue === 'publications') columns = publishingTable(scope, true);
   if (state.queue === 'tasks') columns = taskFieldsFor(scope);
   if (state.queue === 'scheduled') columns = [
-    field('Event', row => eventButton(row.event)),
-    field('Announcement', row => text(row.reason)),
-    field('Scheduled time', row => text(clock(row.at, row.timezone))),
+    field('Event', row => eventButton(row.event), row => row.event.name),
+    field('Announcement', row => text(row.reason), row => row.reason),
+    field('Scheduled time', row => text(clock(row.at, row.timezone)), row => Date.parse(row.at)),
   ];
   return `<div class="queue-grid" role="group" aria-label="Operational queues">${buttons}</div>
     ${descriptions[state.queue] ? `<p class="count">${descriptions[state.queue]}</p>` : ''}
-    ${table(queueNames[state.queue], queues[state.queue], columns, 'No records in this queue.')}`;
+    ${table(queueNames[state.queue], queues[state.queue], columns, 'No records in this queue.', state.tableSort.get(tableSortKey()))}`;
 }
 
 function recordList(scope) {
   switch (state.screen) {
     case 'events': return {
       rows: scope.events,
-      columns: [...eventsTable(scope), field('Genres', row => text(eventGenreNames(scope, row.id).join(' · ')))],
+      columns: [...eventsTable(scope), field('Genres', row => text(eventGenreNames(scope, row.id).join(' · ')), row => eventGenreNames(scope, row.id).join(' · '))],
       date: row => row.event_date, status: row => row.status,
       search: row => join(row.name, row.event_date, venueLabel(scope.venueById.get(row.venue_id)),
         ...eventGenreNames(scope, row.id),
@@ -964,22 +983,22 @@ function recordList(scope) {
       status: row => row.status,
       search: row => join(row.name, scope.organizationById.get(row.organization_id)?.name, row.slug, row.website_url),
       columns: [
-        field('Website', row => manageButton('websites', row, row.name)),
-        field('Client', row => text(scope.organizationById.get(row.organization_id)?.name)),
-        field('Status', row => badge(row.status)),
-        field('URL', row => link(row.website_url, row.website_url) || '—'),
+        field('Website', row => manageButton('websites', row, row.name), row => row.name),
+        field('Client', row => text(scope.organizationById.get(row.organization_id)?.name), row => scope.organizationById.get(row.organization_id)?.name),
+        field('Status', row => badge(row.status), row => row.status),
+        field('URL', row => link(row.website_url, row.website_url) || '—', row => row.website_url),
       ],
     };
     case 'media': return {
       rows: scope.assets, name: row => row.title, status: row => row.status,
       search: row => join(row.title, label(row.asset_type), row.promo_need, row.download_scope),
       columns: [
-        field('Title', row => `<button type="button" class="record-link" data-view-asset="${escape(row.id)}">${text(row.title)}</button>`),
-        field('Type', row => escape(label(row.asset_type))),
-        field('Status', row => badge(row.status)), field('Release', row => badge(row.publication_status)),
-        field('Street team', row => text(row.include_in_street_team_downloads ? label(row.download_scope || 'included') : '—')),
+        field('Title', row => `<button type="button" class="record-link" data-view-asset="${escape(row.id)}">${text(row.title)}</button>`, row => row.title),
+        field('Type', row => escape(label(row.asset_type)), row => row.asset_type),
+        field('Status', row => badge(row.status), row => row.status), field('Release', row => badge(row.publication_status), row => row.publication_status),
+        field('Street team', row => text(row.include_in_street_team_downloads ? label(row.download_scope || 'included') : '—'), row => row.include_in_street_team_downloads ? row.download_scope || 'included' : null),
         field('Events', row => (scope.eventsByAsset.get(row.id) || []).map(link =>
-          eventButton(scope.eventById.get(link.event_id))).join(' · ') || '—'),
+          eventButton(scope.eventById.get(link.event_id))).join(' · ') || '—', row => scope.eventsByAsset.get(row.id)?.length || 0),
       ],
     };
     case 'genres': {
@@ -988,18 +1007,18 @@ function recordList(scope) {
         rows: scope.genres,
         search: row => join(row.name, row.slug, parentName(row), row.description),
         columns: [
-          field('Genre', row => manageButton('genres', row, row.name)),
-          field('Parent genre', row => text(parentName(row))),
-          field('Slug', row => text(row.slug)),
+          field('Genre', row => manageButton('genres', row, row.name), row => row.name),
+          field('Parent genre', row => text(parentName(row)), parentName),
+          field('Slug', row => text(row.slug), row => row.slug),
         ],
       };
     }
     case 'tours': return {
       rows: scope.tours, date: row => row.start_date, status: row => row.status,
       columns: [
-        field('Tour', row => manageButton('tours', row, row.name)), field('Start', row => text(row.start_date)),
-        field('End', row => text(row.end_date)), field('Status', row => badge(row.status)),
-        field('Publication', row => badge(row.publication_status)),
+        field('Tour', row => manageButton('tours', row, row.name), row => row.name), field('Start', row => text(row.start_date), row => row.start_date),
+        field('End', row => text(row.end_date), row => row.end_date), field('Status', row => badge(row.status), row => row.status),
+        field('Publication', row => badge(row.publication_status), row => row.publication_status),
       ],
     };
     case 'tasks': return {
@@ -1014,13 +1033,15 @@ function recordList(scope) {
         rows: scope[state.screen], status,
         search: row => join(row.name, row.city, row.region, row.region_name, row.market, label(type(row))),
         columns: [
-          field('Name', row => manageButton(state.screen, row, row.name)), field('Location', row => text(join(row.city, row.region))),
-          field('Type', row => escape(label(type(row)))), field('Status', row => badge(status(row))),
+          field('Name', row => manageButton(state.screen, row, row.name), row => row.name,
+            state.screen === 'artists' ? compareArtistNames : undefined),
+          field('Location', row => text(join(row.city, row.region)), row => join(row.city, row.region)),
+          field('Type', row => escape(label(type(row))), type), field('Status', row => badge(status(row)), status),
           ...(state.screen === 'artists' ? [field('Events', row => {
             const count = scope.appearancesByArtist.get(row.id)?.length || 0;
             return count ? `<button type="button" class="record-link" data-artist-events="${escape(row.id)}"
               aria-label="View events for ${escape(row.name)}">${count} ${count === 1 ? 'event' : 'events'}</button>` : '—';
-          })] : []),
+          }, row => scope.appearancesByArtist.get(row.id)?.length || 0)] : []),
           field('Links', row => [link(row.website_url, 'Website'), link(row.instagram_url, 'Instagram'),
             link(row.facebook_url, 'Facebook'), link(row.tiktok_url, 'TikTok'), link(row.spotify_url, 'Spotify')].filter(Boolean).join(' · ') || '—'),
         ],
@@ -1054,7 +1075,9 @@ function renderList(scope) {
   }
   const sortOptions = [option('name', 'Name A–Z'), option('name-desc', 'Name Z–A')];
   if (date) sortOptions.unshift(option('date', 'Date ascending'), option('date-desc', 'Date descending'));
-  replaceOptions(sort, sortOptions, sort.value);
+  const activeColumn = state.tableSort.get(tableSortKey());
+  if (activeColumn) sortOptions.push(option('column', 'Table column'));
+  replaceOptions(sort, sortOptions, activeColumn ? 'column' : sort.value);
   const venues = state.screen === 'venues';
   const region = $('venue-region');
   if (venues) {
@@ -1081,11 +1104,14 @@ function renderList(scope) {
       const comparison = sort.value === 'date-desc' ? byDate(date(b), date(a)) : byDate(date(a), date(b));
       return comparison || aName.localeCompare(bName);
     }
-    return sort.value === 'name-desc' ? bName.localeCompare(aName) : aName.localeCompare(bName);
+    const comparison = state.screen === 'artists' ? compareArtistNames(aName, bName) : aName.localeCompare(bName);
+    return sort.value === 'name-desc' ? -comparison : comparison;
   });
   const managed = managedScreens[state.screen];
   const actions = managed ? [field('Actions', row => manageButton(managed[0], row, name(row), true))] : [];
-  return table(screenInfo[state.screen][0], filtered, [...columns, ...actions], 'No records match these filters.');
+  const headingSort = activeColumn ?? (state.screen === 'artists'
+    ? { column: 0, direction: sort.value === 'name-desc' ? 'descending' : 'ascending' } : undefined);
+  return table(screenInfo[state.screen][0], filtered, [...columns, ...actions], 'No records match these filters.', headingSort);
 }
 
 function render() {
@@ -1231,12 +1257,18 @@ function openArtistEvents(id) {
   }).sort((a, b) => Number(a.past) - Number(b.past) || (a.past
     ? byDate(b.event.event_date, a.event.event_date) : byDate(a.event.event_date, b.event.event_date)));
   $('artist-events-title').textContent = `Events for ${artist.name}`;
-  $('artist-events-content').innerHTML = rows.length ? `<div class="table-wrap" tabindex="0">
-    <table aria-labelledby="artist-events-title"><thead><tr><th scope="col">Event</th><th scope="col">Date</th>
-    <th scope="col">Booking</th><th scope="col">Artist appearance</th></tr></thead>
-    <tbody>${rows.map(({ event, appearance }) => `<tr><td>${eventButton(event)}</td><td>${text(event.event_date)}</td>
-      <td>${badge(event.status)}</td><td>${badge(appearance.appearance_status)}</td></tr>`).join('')}</tbody></table></div>`
+  const content = $('artist-events-content');
+  content.innerHTML = rows.length ? `<div class="table-wrap" tabindex="0">
+    <table aria-labelledby="artist-events-title"><thead><tr>
+    ${['Event', 'Date', 'Booking', 'Artist appearance'].map((title, column) => sortHeader(title, column)).join('')}</tr></thead>
+    ${[rows.filter(row => !row.past), rows.filter(row => row.past)].filter(group => group.length).map(group =>
+      `<tbody>${group.map(({ event, appearance }) => `<tr><td>${eventButton(event)}</td><td>${text(event.event_date)}</td>
+      <td>${badge(event.status)}</td><td>${badge(appearance.appearance_status)}</td></tr>`).join('')}</tbody>`).join('')}</table></div>`
     : '<p>No linked events found.</p>';
+  if (rows.length) {
+    const cellText = cell => cell.textContent.trim();
+    bindTableSort(content.querySelector('table'), [cellText, cell => Date.parse(cellText(cell)), cellText, cellText]);
+  }
   $('artist-events').showModal();
 }
 
@@ -2154,6 +2186,18 @@ $('results').addEventListener('click', event => {
     render();
     $('results').querySelector('[aria-pressed="true"]').focus();
   }
+  if (button.hasAttribute('data-sort-column')) {
+    const column = Number(button.dataset.sortColumn);
+    const direction = button.closest('th').getAttribute('aria-sort');
+    const scrollLeft = button.closest('.table-wrap').scrollLeft;
+    state.tableSort.set(tableSortKey(), nextSort({ column, direction }, column));
+    render();
+    const replacement = $('results').querySelector(`[data-sort-column="${column}"]`);
+    if (replacement) {
+      replacement.closest('.table-wrap').scrollLeft = scrollLeft;
+      replacement.focus({ preventScroll: true });
+    }
+  }
   if (button.id === 'show-more') {
     const last = state.limit;
     state.limit += tableLimit;
@@ -2171,6 +2215,7 @@ $('artist-events-content').addEventListener('click', event => {
 });
 for (const id of ['search', 'filter', 'sort', 'include-past', 'include-past-items', 'include-inactive-sites', 'venue-region', 'venue-local']) {
   $(id).addEventListener(id === 'search' ? 'input' : 'change', () => {
+    if (id === 'sort') state.tableSort.delete(tableSortKey());
     state.limit = tableLimit;
     render();
   });
