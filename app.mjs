@@ -82,7 +82,7 @@ const managedScreens = {
   events: ['events', 'event'], publishing: ['event_publications', 'website destination'],
   websites: ['websites', 'website'],
   media: ['assets', 'asset record'], artists: ['artists', 'artist'], venues: ['venues', 'venue'],
-  promoters: ['promoters', 'promoter'], tours: ['tours', 'tour'], tasks: ['tasks', 'task'],
+  promoters: ['promoters', 'promoter'], genres: ['genres', 'genre'], tours: ['tours', 'tour'], tasks: ['tasks', 'task'],
 };
 const eventEditors = {
   event_artists: 'lineup entry', event_genres: 'event genre', event_promoters: 'event promoter',
@@ -105,6 +105,7 @@ const screenInfo = {
   artists: ['Artists', 'Shared artist registry across all clients.'],
   venues: ['Venues', 'Shared venue registry across all clients.'],
   promoters: ['Promoters', 'Shared promoter registry across all clients.'],
+  genres: ['Genres', 'Manage shared genres and their parent genres.'],
   tours: ['Tours', 'Tour dates and publication status.'],
   tasks: ['Tasks', 'Operational work and due dates.'],
   records: ['Manage records', 'Create and edit records and manage their related information across TVTT Core.'],
@@ -1082,6 +1083,18 @@ function recordList(scope) {
           eventButton(scope.eventById.get(link.event_id))).join(' · ') || '—'),
       ],
     };
+    case 'genres': {
+      const parentName = row => scope.genreById.get(row.parent_genre_id)?.name;
+      return {
+        rows: scope.genres,
+        search: row => join(row.name, row.slug, parentName(row), row.description),
+        columns: [
+          field('Genre', row => manageButton('genres', row, row.name)),
+          field('Parent genre', row => text(parentName(row))),
+          field('Slug', row => text(row.slug)),
+        ],
+      };
+    }
     case 'tours': return {
       rows: scope.tours, date: row => row.start_date, status: row => row.status,
       columns: [
@@ -1135,8 +1148,11 @@ function renderList(scope) {
   const rows = datedTable && !includePast ? records.filter(row => !isHistoricalRecord(datedTable, row, scope, now)) : records;
   const filter = $('filter');
   const sort = $('sort');
-  const statuses = [...new Set(rows.map(status).filter(Boolean))].sort();
-  replaceOptions(filter, [option('', 'All statuses'), ...statuses.map(value => option(value, label(value)))], filter.value);
+  $('filter-label').hidden = !status;
+  if (status) {
+    const statuses = [...new Set(rows.map(status).filter(Boolean))].sort();
+    replaceOptions(filter, [option('', 'All statuses'), ...statuses.map(value => option(value, label(value)))], filter.value);
+  }
   const sortOptions = [option('name', 'Name A–Z'), option('name-desc', 'Name Z–A')];
   if (date) sortOptions.unshift(option('date', 'Date ascending'), option('date-desc', 'Date descending'));
   replaceOptions(sort, sortOptions, sort.value);
@@ -1154,7 +1170,7 @@ function renderList(scope) {
   }
   const localVenuesOnly = venues && $('venue-local').checked;
   const terms = $('search').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const filtered = rows.filter(row => (!filter.value || status(row) === filter.value)
+  const filtered = rows.filter(row => (!status || !filter.value || status(row) === filter.value)
     && (!venues || !region.value || venueRegion(row) === region.value)
     && (!localVenuesOnly || isTvttLocalVenue(row))
     && terms.every(term => search(row).toLowerCase().includes(term)));
@@ -2217,6 +2233,7 @@ $('add-client-organization').addEventListener('click', () => openRelatedRecord('
   },
 }));
 $('navigation').addEventListener('click', event => {
+  if (!state.platformAdmin) return;
   const button = event.target.closest('[data-screen]');
   if (!button) return;
   if (state.screen === 'records' && !records.canLeave()) return;

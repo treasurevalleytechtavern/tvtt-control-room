@@ -105,6 +105,7 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
   let version = 0;
   let rows = [];
   let references = new Map();
+  let genreParents = new Map();
   let dirty = false;
   let saving = false;
   let limit = 75;
@@ -138,6 +139,15 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
     return !saving && (!dirty || confirm('Discard unsaved record changes?'));
   }
 
+  function invalidGenreParent(parentId, genreId) {
+    const seen = new Set();
+    for (let id = parentId; id; id = genreParents.get(id)) {
+      if (id === genreId || seen.has(id)) return true;
+      seen.add(id);
+    }
+    return false;
+  }
+
   function reset() {
     version++;
     dirty = false;
@@ -145,6 +155,7 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
     saving = false;
     rows = [];
     references = new Map();
+    genreParents = new Map();
     entryPoint = {};
     requested = null;
     root.replaceChildren();
@@ -164,6 +175,7 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
     needle = '';
     rows = [];
     references = new Map();
+    genreParents = new Map();
     const meta = current();
     const chooser = entry.mode ? '' : `
       <label for="record-area">Record type</label>
@@ -177,6 +189,7 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
     try {
       const client = getClient();
       const relationTypes = [...new Set(meta.fields.filter(field => field.type === 'relation').map(field => field.ref))];
+      const genreHierarchy = new Map();
       const rowFilter = context || (entry.mode === 'edit' && target?.id ? { key: 'id', value: target.id } : null);
       const [loaded, choices] = await Promise.all([
         entry.mode === 'new' ? [] : fetchRows(client, table, selectFields(meta), rowFilter, meta.primary),
@@ -185,7 +198,10 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
           const cols = name === 'event_publications' ? ['id', 'website:websites(name)', 'event:events(name)']
             : def.title === 'display_name' ? ['id', 'display_name'] :
             [...new Set(['id', def.title, ...(name === 'events' ? ['event_date'] : [])])];
+          const loadParents = next === 'genres' && name === 'genres';
+          if (loadParents) cols.push('parent_genre_id');
           const options = await fetchRows(client, name, cols.join(','), null, ['id']);
+          if (loadParents) for (const row of options) genreHierarchy.set(row.id, row.parent_genre_id);
           return [name, new Map(options.map(row => [row.id, (name === 'event_publications'
             ? [row.event?.name, row.website?.name || 'Website publication']
             : [row[def.title] || 'Unnamed record', row.event_date])
@@ -195,6 +211,7 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
       if (token !== version) return;
       rows = loaded;
       references = new Map(choices);
+      genreParents = genreHierarchy;
       if (entry.mode === 'new') {
         openForm(null, false, entry.initialValues);
         return;
@@ -391,13 +408,15 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
     for (const field of fields.filter(field => field.type === 'relation')) {
       const search = form.querySelector(`[data-relation-search="${field.key}"]`);
       const select = form.elements.namedItem(field.key);
+      const isParentGenre = table === 'genres' && field.key === 'parent_genre_id';
       function populate(value) {
         const needle = search.value.trim().toLowerCase();
         const choices = [...(references.get(field.ref) || [])]
-          .filter(([id, name]) => id === value || name.toLowerCase().includes(needle))
+          .filter(([id, name]) => id === value || (name.toLowerCase().includes(needle)
+            && (!isParentGenre || !invalidGenreParent(id, original?.id))))
           .sort((a, b) => a[1].localeCompare(b[1]));
-        select.replaceChildren(new Option(choices.length ? (field.required ? 'Choose a record' : 'None') : 'No matching records', ''),
-          ...choices.map(([id, name]) => new Option(name, id)));
+        const placeholder = isParentGenre || choices.length ? (field.required ? 'Choose a record' : 'None') : 'No matching records';
+        select.replaceChildren(new Option(placeholder, ''), ...choices.map(([id, name]) => new Option(name, id)));
         select.value = value || '';
       }
       populate(data[field.key]);
@@ -412,6 +431,7 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
           onCreated(row, label) {
             if (token !== version) return;
             references.get(field.ref).set(row.id, label);
+            if (isParentGenre) genreParents.set(row.id, row.parent_genre_id);
             search.value = '';
             populate(row.id);
             dirty = true;
@@ -498,6 +518,9 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
       }
     }
     if (filter && !original) changes[filter.key] = filter.value;
+    if (table === 'genres' && invalidGenreParent(changes.parent_genre_id, original?.id)) {
+      throw new Error('Choose a parent genre outside this genre’s branch.');
+    }
     const next = { ...original, ...changes };
     const parents = relationsWithOneParent[table];
     if (parents) {
@@ -564,6 +587,10 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
       }
       if (original) rows = rows.map(row => identity(meta, row) === identity(meta, original) ? data : row);
       else rows.push(data);
+      if (table === 'genres') {
+        genreParents.set(data.id, data.parent_genre_id);
+        references.get('genres').set(data.id, data.name);
+      }
       openRecord(data, 'Saved to TVTT Core.');
       onChange();
     } catch (error) {

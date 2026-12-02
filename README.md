@@ -40,6 +40,10 @@ Platform administrators can open **Access Management**, choose an organization, 
 
 Apply the [membership editor migration](supabase/migrations/20261201000100_control_room_membership_editor.sql) as the `postgres` role in the TVTT Core SQL Editor before publishing this version. It adds the audited save function and uses existing organization and membership policies. Apply the [organization access migration](supabase/migrations/20261201000000_control_room_organization_access.sql) in environments that lack the client landing page endpoint. This workflow uses the browser publishable key and the administrator's signed-in session.
 
+## Manage genres
+
+TVTT platform administrators can open **Genres** under **Shared registries** to edit a genre’s name, slug, description, or parent genre. Choose **None** to clear a parent.
+
 ## Edit an event and connect a website
 
 Choose **New event** or **Edit** in Events. Event details, Lineup, and Tickets and admission start open. Expand the other sections to add promoters, descriptions and SEO, media, tours and genres, publishing, and private notes or sources. Add existing artists and venues from the registry or create missing ones inside the draft. **Save event** saves the draft and its links together once the event migration is enabled. Keep the editor open while working on an unsaved draft.

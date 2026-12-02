@@ -9,7 +9,7 @@ const queries = {
   assets: ['id,organization_id,title,asset_type,status,publication_status,promo_need,include_in_street_team_downloads,download_scope,thumbnail_url,preview_url,external_url,download_url,alt_text,mime_type,storage_bucket,storage_path', 'id'],
   tasks: ['id,organization_id,event_id,title,task_type,status,priority,due_at', 'id'],
   event_artists: ['id,event_id,artist_id,role,billing_order,appearance_status,announcement_at', 'id'],
-  genres: ['id,name', 'id'],
+  genres: ['id,name,slug,description,parent_genre_id', 'id'],
   artist_genres: ['artist_id,genre_id', 'artist_id,genre_id'],
   event_genres: ['event_id,genre_id', 'event_id,genre_id'],
   event_promoters: ['event_id,promoter_id,role,display_order', 'event_id,promoter_id'],
