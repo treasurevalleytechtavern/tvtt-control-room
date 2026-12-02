@@ -62,6 +62,8 @@ In the event panel, **Lineup** and **Website destinations** have direct add and 
 
 Website publication uses the existing published views. A site's integration should use `published_events` filtered to its `website_slug` and the related published views for lineups, tickets and media. Global and website approvals and timing control which rows are returned. Once a website is reading those views, an edit to an approved event can appear after the website refreshes its data. The event edit form keeps publication approval separate.
 
+Apply the [Local Support migration](supabase/migrations/20261201001200_event_artist_local_support.sql) before releasing the new lineup role. Website templates can use `published_event_artists.role = 'local_support'` to highlight these artists and continue ordering the lineup by `billing_order`.
+
 ## What to test
 
 1. Sign in and open a dashboard queue. Select a record to inspect its lineup, tickets, linked media and publication destinations.

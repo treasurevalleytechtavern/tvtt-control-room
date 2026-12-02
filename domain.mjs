@@ -154,6 +154,7 @@ export function assetImageCandidates(asset, origin) {
 
 export function label(value) {
   if (!value) return '—';
+  if (value === 'local_support') return 'Local Support';
   return String(value).replaceAll('_', ' ').replace(/^./, initial => initial.toUpperCase());
 }
 

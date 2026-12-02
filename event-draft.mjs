@@ -1,4 +1,5 @@
 import { httpUrl } from './domain.mjs';
+import { eventArtistRoles } from './record-fields.mjs';
 
 export const rowKeys = {
   lineup: 'artist_id', tickets: 'id', promoters: 'promoter_id', tours: 'tour_id', genres: 'genre_id',
@@ -170,6 +171,7 @@ export function validateEventDraft(draft, snapshot) {
   if (draft.tickets.some(ticket => ticket.sale_start_at && ticket.sale_end_at && ticket.sale_start_at > ticket.sale_end_at)) {
     return ['tickets', 'A ticket sale cannot end before it starts.'];
   }
+  if (draft.lineup.some(row => !eventArtistRoles.includes(row.role))) return ['lineup', 'Choose a valid role for each artist.'];
   if (draft.lineup.some(row => row.set_start_at && row.set_end_at && row.set_start_at > row.set_end_at)) {
     return ['lineup', 'An artist’s set cannot end before it starts.'];
   }

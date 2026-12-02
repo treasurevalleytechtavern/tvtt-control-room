@@ -1,4 +1,6 @@
 // Field metadata derived from the TVTT Core catalog. Write access is still checked by Supabase RLS.
+export const eventArtistRoles = ['headliner', 'co_headliner', 'direct_support', 'support', 'local_support', 'opener', 'dj', 'host', 'special_guest', 'performer'];
+
 export const recordTypes = {
   events: { label: "Events", title: 'name', primary: ["id"], fields: [
     {"key":"id","type":"text","required":true,"readOnly":true},
@@ -379,7 +381,7 @@ export const recordTypes = {
     {"key":"id","type":"text","required":true,"readOnly":true},
     {"key":"event_id","type":"relation","ref":"events","required":true},
     {"key":"artist_id","type":"relation","ref":"artists","required":true},
-    {"key":"role","type":"enum","choices":["headliner","co_headliner","direct_support","support","opener","dj","host","special_guest","performer"],"required":true,"default":"performer"},
+    {"key":"role","type":"enum","choices":eventArtistRoles,"required":true,"default":"performer"},
     {"key":"billing_order","type":"number","min":1,"step":"1"},
     {"key":"performance_order","type":"number","min":1,"step":"1"},
     {"key":"set_start_at","type":"datetime","section":"Dates and timing"},
