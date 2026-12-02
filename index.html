@@ -40,7 +40,7 @@
             </div>
           </section>
         </details>
-        <a id="user-login" class="login-link" href="https://app.treasurevalleytechtavern.com/login" aria-label="User login" title="User login">
+        <a id="user-login" class="login-link" href="./" aria-label="User login" title="User login">
           <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round">
             <rect x="5" y="10" width="14" height="11" rx="2"/>
             <path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3"/>
@@ -65,6 +65,7 @@
             <input id="password" name="password" type="password" autocomplete="current-password" required>
             <button class="primary" type="submit">Sign in</button>
           </form>
+          <a id="forgot-password-link" class="auth-link" href="./forgot-password/">Forgot your password?</a>
           <button id="retry-auth" type="button" hidden>Check again</button>
         </div>
       </section>
@@ -270,7 +271,7 @@
       </form>
     </dialog>
     <script defer src="./vendor/supabase.js"></script>
-    <script type="module" src="./app.mjs"></script>
+    <script defer src="./start-app.js" data-entry="./app.mjs"></script>
     <noscript><p class="script-notice">TVTT Control Room requires JavaScript.</p></noscript>
   </body>
 </html>

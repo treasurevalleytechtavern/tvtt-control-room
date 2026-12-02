@@ -194,6 +194,13 @@ td:first-child { min-width: 9rem; }
 .gate form { display: grid; gap: .4rem; margin-top: 1rem; }
 .gate form label { margin-top: .4rem; }
 .gate button { margin-top: .6rem; justify-self: start; }
+.auth-link { display: inline-block; margin-top: .6rem; }
+[data-auth-flow] .gate { margin-block: clamp(2rem, 8vh, 6rem); }
+[data-auth-flow] .site-footer { position: static; }
+.auth-card > p:not(:empty) { margin-top: .65rem; }
+.auth-password-fields { display: grid; gap: .4rem; min-width: 0; margin: 0; padding: 0; border: 0; }
+.auth-password-fields input:not([type="checkbox"]) { width: 100%; }
+.auth-password-fields .checkbox { display: flex; align-items: center; gap: .4rem; width: fit-content; }
 .primary { color: #001214; background: var(--cyan); border-color: var(--cyan); font-weight: 700; }
 .primary:hover:not(:disabled) { color: var(--cyan); background: var(--panel); }
 dialog { width: min(46rem, calc(100% - 1rem)); max-height: 90vh; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 0; }

@@ -13,6 +13,15 @@ const text = value => escape(value || '—');
 const time = value => value?.slice(0, 5);
 const tableLimit = 50;
 const clientEventPageSize = 10;
+let accountCompletion;
+try {
+  const completedFlow = sessionStorage.getItem('tvtt-control-room-account-completion');
+  sessionStorage.removeItem('tvtt-control-room-account-completion');
+  if (completedFlow === 'recovery') accountCompletion = 'Your password was reset. Sign in with your new password.';
+  if (completedFlow === 'invite') accountCompletion = 'Your invitation was accepted. Sign in with your new password.';
+} catch {
+  // The sign-in form also works when browser storage is unavailable.
+}
 const datedScreens = { events: 'events', publishing: 'event_publications', media: 'assets', tours: 'tours', tasks: 'tasks' };
 const relatedRecordEditors = new Map();
 const state = {
@@ -514,6 +523,7 @@ function authScreen(message, { form = false, retry = false, error = false, accou
   $('account').hidden = !account;
   $('user-login').hidden = Boolean(state.user);
   $('sign-in').hidden = !form;
+  $('forgot-password-link').hidden = account;
   $('retry-auth').hidden = !retry;
   $('auth-status').textContent = message;
   $('auth-status').classList.toggle('error', error);
@@ -534,9 +544,10 @@ async function applySession(session, force = false) {
   state.user = user;
   state.platformAdmin = false;
   if (!user) {
-    authScreen('Use your existing TVTT Core account.', { form: true });
+    authScreen(accountCompletion ?? 'Use your existing TVTT Core account.', { form: true });
     return;
   }
+  accountCompletion = undefined;
   authScreen('Checking your Control Room access…', { account: true });
   try {
     const allowed = await isAdministrator(state.client, user.id);

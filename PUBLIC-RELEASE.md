@@ -12,7 +12,7 @@ python serve.py --build-static
 
 Publish only `dist/` on the static host. The build uses the same app files and verified SDK as the local server. It writes a browser `config.json` with the project URL and publishable key. If imported media needs additional public origins, set `TVTT_PUBLIC_ASSET_BASE_URLS` to a JSON mapping of client slugs to HTTPS origins. That mapping is public. Test a clean build with staging values before setting the production project. The build refuses to reuse an existing `dist/` directory.
 
-Supabase secret or service-role keys, database credentials, Resend API keys, and deployment tokens belong in the applicable provider or server-side secret store. The current browser app has no Resend integration. Never place a server credential in static configuration, a frontend build variable, a command printed by a workflow, or a client export. [Supabase API key types](https://supabase.com/docs/guides/api/api-keys) · [Resend API key management](https://resend.com/docs/dashboard/api-keys/introduction)
+Supabase secret or service-role keys, database credentials, Resend API keys, and deployment tokens belong in the applicable provider or server-side secret store. Supabase sends authentication emails via the existing Resend SMTP configuration. Never place a server credential in static configuration, a frontend build variable, a command printed by a workflow, or a client export. [Supabase API key types](https://supabase.com/docs/guides/api/api-keys) · [Resend API key management](https://resend.com/docs/dashboard/api-keys/introduction)
 
 ## Deploy to GitHub Pages
 
@@ -20,10 +20,9 @@ Set the Pages publishing source to **GitHub Actions**. Add `TVTT_SUPABASE_URL` a
 
 ## Configure the hosting origin
 
-- Configure the static host for `app.treasurevalleytechtavern.com` with HTTPS and an HTTP-to-HTTPS redirect. Serve `.mjs` as JavaScript and `.json` as JSON. Disable caching on `index.html` and `config.json`.
+- Configure the static host for `app.treasurevalleytechtavern.com` with HTTPS and an HTTP-to-HTTPS redirect. Serve `.mjs` as JavaScript and `.json` as JSON. Where supported, disable caching for HTML entry pages and `config.json`. The static build fingerprints scripts and styles for all four pages.
 - Configure the host to send `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and a Content Security Policy with `frame-ancestors 'none'`. Preserve the existing HTML policy for scripts, styles, images and Supabase requests. Enable HSTS for this host after verifying HTTPS.
-- The app currently uses Supabase email/password sign-in for provisioned platform administrators. Disable public signup for an administrator-only Auth project. Confirm whether another app shares this project before changing that setting. Review leaked-password protection and the administrator recovery process. [Supabase password security](https://supabase.com/docs/guides/auth/password-security)
-- Set the Auth Site URL to `https://app.treasurevalleytechtavern.com` when the production origin is ready. Use exact allowlisted redirect URLs for supported staging and recovery or invitation flows. The current app ignores auth URL fragments and has no recovery handler, so verify an administrator recovery process before relying on links to this origin. [Supabase redirect URLs](https://supabase.com/docs/guides/auth/redirect-urls)
+- Configure invitation-only email/password access, the Auth Site URL, and exact recovery redirects using the [account onboarding guide](AUTHENTICATION.md). Review and test the branded templates and Resend link settings before enabling them for production.
 
 ## Verify before launch
 

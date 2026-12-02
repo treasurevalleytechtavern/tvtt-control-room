@@ -23,14 +23,18 @@ SDK_ARCHIVE = (
     "https://registry.npmjs.org/@supabase/supabase-js/-/"
     f"supabase-js-{SDK_VERSION}.tgz"
 )
+AUTH_ROUTES = ("/forgot-password/", "/reset-password/", "/accept-invite/")
 PUBLIC_FILES = {
     "/index.html",
+    *(f"{route}index.html" for route in AUTH_ROUTES),
     "/styles.css",
     "/assets/black-brick-wall.jpg",
     "/assets/jersey-15.woff2",
     "/assets/jersey-15-OFL.txt",
     "/assets/tvtt-circle-logo.png",
     "/app.mjs",
+    "/start-app.js",
+    "/auth-pages.mjs",
     "/core.mjs",
     "/domain.mjs",
     "/records.mjs",
@@ -91,8 +95,6 @@ def build_static():
         destination = output / path
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_bytes((ROOT / path).read_bytes())
-    index_path = output / "index.html"
-    index = index_path.read_text(encoding="utf-8")
     # Fingerprint imports before their entry point so Pages serves matching modules.
     versioned = {}
 
@@ -113,10 +115,14 @@ def build_static():
         versioned[filename] = versioned_name
         return versioned_name
 
-    for filename in ("styles.css", "app.mjs"):
-        versioned_name = version_asset(filename)
-        index = index.replace(f'"./{filename}"', f'"./{versioned_name}"')
-    index_path.write_text(index, encoding="utf-8")
+    for route in ("/", *AUTH_ROUTES):
+        index_path = output / (route.lstrip("/") + "index.html")
+        index = index_path.read_text(encoding="utf-8")
+        prefix, entries = ("./", ("app.mjs", "start-app.js")) if route == "/" else ("../", ("auth-pages.mjs",))
+        for filename in ("styles.css", *entries):
+            versioned_name = version_asset(filename)
+            index = index.replace(f'"{prefix}{filename}"', f'"{prefix}{versioned_name}"')
+        index_path.write_text(index, encoding="utf-8")
     (output / CONFIG_PATH.lstrip("/")).write_text(json.dumps(config) + "\n", encoding="utf-8")
     print("Built the static site in dist/.")
 
@@ -154,8 +160,8 @@ class AppHandler(SimpleHTTPRequestHandler):
 
     def send_head(self):
         path = urlsplit(self.path).path
-        if path == "/":
-            path = "/index.html"
+        if path == "/" or path in AUTH_ROUTES:
+            path += "index.html"
         if path == CONFIG_PATH:
             try:
                 values = json.loads((ROOT / "config.local.json").read_text(encoding="utf-8-sig"))

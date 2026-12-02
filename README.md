@@ -14,11 +14,15 @@ On Windows, double-click `Start Control Room.cmd`. It uses the bundled Codex Pyt
 python serve.py
 ```
 
-Open [TVTT Control Room on localhost](http://127.0.0.1:46119/) and sign in with your TVTT Core Supabase Auth email and password. Sign out from the account menu when finished. Stop the server with Ctrl+C. Keep the app served over HTTP locally so its JavaScript modules can load.
+Open [TVTT Control Room on localhost](http://127.0.0.1:46119/) and sign in with your TVTT Core Supabase Auth email and password. The launcher starts the server that the sign-in page needs. Sign out from the account menu when finished. Stop the server with Ctrl+C.
 
 On first run, the server downloads the pinned Supabase browser SDK and verifies its SHA-256 checksum before saving it locally. Later starts use the verified local copy. The server listens only on loopback and serves only the application files. The browser SDK is licensed under MIT. [SDK license](vendor/LICENSE)
 
 The app sends Auth and administrator-authorized record requests to TVTT Core and uses browser local storage for its Supabase session. Workspace data is held in memory and cleared on sign-out.
+
+## Invite users and recover accounts
+
+Issue invitations from the TVTT Core Supabase dashboard. New users can accept the invitation, set a password, and sign in from the Control Room homepage. Use **Forgot your password?** on the homepage to request a reset. See the [account onboarding guide](AUTHENTICATION.md) for email templates, dashboard settings, and release checks.
 
 ## Use it from another computer
 

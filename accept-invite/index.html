@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' https://*.supabase.co; object-src 'none'; base-uri 'none'; form-action 'none'">
+    <title>Accept your invitation | TVTT Control Room</title>
+    <link rel="icon" type="image/png" href="../assets/tvtt-circle-logo.png">
+    <link rel="stylesheet" href="../styles.css">
+  </head>
+  <body data-auth-flow="invite">
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="topbar">
+      <div class="brand">
+        <img src="../assets/tvtt-circle-logo.png" width="56" height="56" alt="">
+        <div><span>Treasure Valley Tech Tavern</span><strong>Control Room</strong></div>
+      </div>
+    </header>
+    <main id="main" tabindex="-1">
+      <section class="gate" aria-labelledby="gate-title">
+        <div class="gate-intro"><h1 id="gate-title">Control <span>Room</span></h1></div>
+        <div class="gate-card auth-card">
+          <h2>Accept your invitation</h2>
+          <form id="auth-form" hidden>
+            <p id="password-hint">Use a long, unique password. A password manager can generate one for you.</p>
+            <fieldset class="auth-password-fields" aria-label="New password">
+              <label for="password">New password</label>
+              <input id="password" name="password" type="password" autocomplete="new-password" aria-describedby="password-hint" required>
+              <label for="confirm-password">Confirm new password</label>
+              <input id="confirm-password" name="confirm-password" type="password" autocomplete="new-password" required>
+              <label class="checkbox"><input id="show-passwords" type="checkbox"> Show passwords</label>
+              <button class="primary" type="submit">Accept invitation and set password</button>
+            </fieldset>
+          </form>
+          <p id="auth-status" role="status"></p>
+          <button id="finish-auth" type="button" hidden>Retry sign-out</button>
+          <p id="auth-help" hidden><a href="mailto:cambria@treasurevalleytechtavern.com">Contact Cambria</a> for help with your invitation.</p>
+          <a class="auth-link" href="../">Back to sign in</a>
+          <noscript><p>Turn on JavaScript to accept your invitation.</p></noscript>
+        </div>
+      </section>
+    </main>
+    <footer class="site-footer">
+      <p>Powered by <strong>Treasure Valley Tech Tavern</strong></p>
+      <p>Issues? Please contact <a href="mailto:cambria@treasurevalleytechtavern.com">Cambria</a>.</p>
+    </footer>
+    <script defer src="../vendor/supabase.js"></script>
+    <script type="module" src="../auth-pages.mjs"></script>
+  </body>
+</html>

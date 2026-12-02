@@ -19,12 +19,12 @@ const queries = {
   event_publications: ['id,event_id,website_id,status,source,publish_at,unpublish_at,title_override,slug_override,short_description_override,is_featured', 'id'],
 };
 
-export async function connect() {
+export async function connect({ temporary = false } = {}) {
   const createClient = globalThis.supabase?.createClient;
   if (!createClient) throw new Error('The Supabase browser SDK did not load.');
   let config;
   try {
-    const response = await fetch('./config.json', { cache: 'no-store' });
+    const response = await fetch(new URL('./config.json', import.meta.url), { cache: 'no-store' });
     if (response.ok) config = await response.json();
   } catch {
     // Handle unreadable configuration along with missing or invalid settings.
@@ -38,8 +38,10 @@ export async function connect() {
   }
   const client = createClient(projectUrl, publishableKey, {
     auth: {
-      storageKey: 'tvtt-control-room-auth',
+      storageKey: temporary ? 'tvtt-control-room-account-flow' : 'tvtt-control-room-auth',
       detectSessionInUrl: false,
+      persistSession: !temporary,
+      autoRefreshToken: !temporary,
     },
   });
   const projectRef = new URL(projectUrl).hostname.split('.')[0];
