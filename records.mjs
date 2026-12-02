@@ -374,9 +374,15 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
       ${duplicate ? '<p>Copies create a new record. Related records are added separately.</p>' : ''}
       ${table === 'events' || table === 'event_publications' ? '<p>Approval and timing can affect what is visible on websites. New records start private or in draft by default.</p>' : ''}
       ${fields.some(field => field.type === 'datetime') ? `<p class="count">Date and time inputs use ${escape(localZone)}.</p>` : ''}
-      <form id="record-form">${sections.map(section => `<fieldset class="record-fieldset"><legend>${escape(section)}</legend>
-        <div class="event-fields">${fields.filter(field => (field.section || 'Details') === section)
-          .map(field => control(field, data[field.key] ?? (!original ? field.default : null), Boolean(original))).join('')}</div></fieldset>`).join('')}
+      <form id="record-form">${sections.map(section => {
+        const sectionFields = fields.filter(field => (field.section || 'Details') === section);
+        const market = sectionFields.some(field => field.key === 'region') && sectionFields.find(field => field.key === 'market');
+        const renderField = field => control(field, data[field.key] ?? (!original ? field.default : null), Boolean(original));
+        const controls = sectionFields.filter(field => field !== market).map(field => market && field.key === 'region'
+          ? `<div class="record-field-stack">${renderField(field)}${renderField(market)}</div>` : renderField(field));
+        return `<fieldset class="record-fieldset"><legend>${escape(section)}</legend>
+          <div class="event-fields${market ? ' record-location-fields' : ''}">${controls.join('')}</div></fieldset>`;
+      }).join('')}
         <div class="actions"><button type="submit" class="primary">Save record</button>
         <button type="button" data-record-action="cancel">Cancel</button></div>
         <p id="record-feedback" class="save-status" role="status"></p>
@@ -441,7 +447,7 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
     const name = escape(field.key);
     const displayed = formValue(field, value);
     const required = field.required && (editing || !field.databaseDefault) ? ' required' : '';
-    const prompt = `${escape(titleFor(field.key))}${required ? ' <span class="count">(required)</span>' : ''}`;
+    const prompt = `<span>${escape(titleFor(field.key))}${required ? ' <span class="required-mark" aria-hidden="true">*</span>' : ''}</span>`;
     if (field.type === 'relation') return `<div class="relation-field">
       <label>Search ${escape(titleFor(field.key).toLowerCase())}<input type="search" data-relation-search="${name}"></label>
       <label>${prompt}<select name="${name}"${required}></select></label>

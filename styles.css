@@ -252,7 +252,11 @@ dd { margin: 0; white-space: pre-wrap; }
 .records-toolbar, .record-related { display: flex; align-items: center; flex-wrap: wrap; gap: .45rem; margin-bottom: .8rem; }
 .record-fieldset { border: 1px solid var(--line); border-radius: 6px; margin: .7rem 0; min-width: 0; }
 .record-fieldset legend { padding-inline: .35rem; color: var(--cyan); }
-.record-fieldset .event-fields { margin: .3rem 0; }
+.record-fieldset .event-fields { margin: .3rem 0; align-items: start; }
+.record-fieldset .event-fields label, .record-fieldset .relation-field { min-width: 0; }
+.record-location-fields { grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); }
+.record-field-stack { display: grid; gap: .65rem; min-width: 0; }
+.required-mark { color: var(--cyan); }
 .relation-field { display: grid; gap: .35rem; align-content: start; }
 #records-content dl { overflow-wrap: anywhere; }
 .save-status:not(:empty) { color: var(--mint); margin-bottom: .5rem; }
