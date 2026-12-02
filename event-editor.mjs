@@ -355,6 +355,8 @@ export function createEventEditor(dialog, { getClient, getScope, getSetupProject
       return work.proposal ? `<button type="button" class="record-link" data-draft-action="request-directory"
         data-target="${esc(kind)}">Request a missing ${esc(kind)}</button>` : '';
     }
+    const directoryActions = (...buttons) => buttons.some(Boolean)
+      ? `<div class="draft-directory-actions">${buttons.join('')}</div>` : '';
     const clientVenues = associatedVenues(directory, e.organization_id);
     const clientName = directory.organizations.find(row => row.id === e.organization_id)?.name;
     const artists = associatedArtists(directory, e.organization_id).filter(artist => !draft.lineup.some(row => row.artist_id === artist.id));
@@ -363,6 +365,9 @@ export function createEventEditor(dialog, { getClient, getScope, getSetupProject
       return found?.name || found?.title || 'Linked record';
     };
     const existing = (section, row) => snapshot?.[section]?.some(original => original[rowKeys[section]] === row[rowKeys[section]]);
+    const venuePicker = picker('Venue', registry(work, 'venues'), dataset('event', 'venue_id'), e.venue_id, clientVenues);
+    const venueProfile = onProfile && e.venue_id && directory.venues.some(venue => venue.id === e.venue_id)
+      ? directoryLink('venues', e.venue_id, 'View venue profile') : '';
 
     const row = (layout, ...fields) => `<div class="event-fields draft-details-row ${layout}">${fields.join('')}</div>`;
     const details = (work.proposal && clientName ? `<p class="count">Client <strong>${esc(clientName)}</strong></p>` : '') + row('draft-identity',
@@ -371,9 +376,9 @@ export function createEventEditor(dialog, { getClient, getScope, getSetupProject
     ) + row('draft-location',
       work.proposal ? '' : picker('Client organization', directory.organizations, dataset('event', 'organization_id'), e.organization_id, [], 'No organizations',
         { type: 'organizations', section: 'organization', label: 'organization' }),
-      picker('Venue', registry(work, 'venues'), dataset('event', 'venue_id'), e.venue_id, clientVenues),
-    ) + (onProfile && e.venue_id && directory.venues.some(venue => venue.id === e.venue_id)
-      ? directoryLink('venues', e.venue_id, 'View venue profile') : '') + inlineCreate('venues', 'venue') + row('draft-schedule',
+      work.proposal ? `<div class="draft-venue" data-draft-key="venue-controls">${venuePicker}
+        ${directoryActions(venueProfile, requestDirectory('venue'))}</div>` : venuePicker,
+    ) + (work.proposal ? '' : inlineCreate('venues', 'venue')) + row('draft-schedule',
       event('event_date', 'Event date', { type: 'date' }),
       event('doors_time', 'Doors', { type: 'time' }), event('show_time', 'Show time', { type: 'time' }),
     ) + row('draft-schedule',
@@ -485,7 +490,7 @@ export function createEventEditor(dialog, { getClient, getScope, getSetupProject
       }),
       addPicker('genres', 'Add genre', 'genres'),
     )
-      + requestDirectory('tour') + requestDirectory('genre')
+      + directoryActions(requestDirectory('tour'), requestDirectory('genre'))
       + draft.tours.map(row => item('tours', row, displayName('tours', row.tour_id),
         grid(field('tours', row, 'is_primary', 'Primary tour', { type: 'checkbox' })))).join('')
       + draft.genres.map(row => item('genres', row, displayName('genres', row.genre_id), '')).join('')

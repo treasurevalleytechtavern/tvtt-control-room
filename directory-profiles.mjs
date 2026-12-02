@@ -3,6 +3,13 @@ import { recordTypes } from './record-fields.mjs';
 
 const chars = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => chars[ch]);
+const linkLabels = {
+  website_url: 'Website', instagram_url: 'Instagram', facebook_url: 'Facebook', tiktok_url: 'TikTok',
+  youtube_url: 'YouTube', spotify_url: 'Spotify', apple_music_url: 'Apple Music', bandcamp_url: 'Bandcamp',
+  soundcloud_url: 'SoundCloud', link_hub_url: 'Link hub', ticketing_url: 'Ticketing',
+  logo_url: 'Logo', profile_image_url: 'Profile image',
+};
+const longProfileFields = new Set(['short_description', 'biography', 'description', 'accessibility_notes', 'parking_notes']);
 export const directoryLink = (table, id, name) =>
   '<button type="button" class="record-link" data-directory-table="' + esc(table) +
   '" data-directory-record="' + esc(id) + '">' + esc(name) + '</button>';
@@ -41,7 +48,7 @@ export function createDirectoryProfiles(dialog, { getClient, onAdminEdit, onSave
     const { table, data, context, id } = request;
     title.textContent = data.fields.name;
     const definitions = recordTypes[table].fields.filter(field => Object.hasOwn(data.fields, field.key));
-    const fieldLabel = field => field.label || label(field.key);
+    const fieldLabel = field => linkLabels[field.key] || field.label || label(field.key);
     if (editing) {
       body.innerHTML = '<form><div class="event-fields">' + definitions.map(field => {
         const value = esc(data.fields[field.key]);
@@ -71,17 +78,22 @@ export function createDirectoryProfiles(dialog, { getClient, onAdminEdit, onSave
       };
       return;
     }
-    const picture = httpUrl(data.fields.profile_image_url || data.fields.logo_url);
-    body.innerHTML = (picture ? '<img class="draft-artwork-preview" src="' + esc(picture) +
-      '" alt="" referrerpolicy="no-referrer">' : '') + '<dl class="detail-grid">' + definitions
-      .filter(field => field.key !== 'name' && data.fields[field.key])
-      .map(field => {
-        const value = data.fields[field.key];
-        const url = field.key.endsWith('_url') && httpUrl(value);
-        return '<div><dt>' + esc(fieldLabel(field)) + '</dt><dd>' + (url ?
-          '<a href="' + esc(url) + '" target="_blank" rel="noopener noreferrer">' + esc(value) + '</a>' :
-          esc(value)) + '</dd></div>';
-      }).join('') + '</dl>' + (data.can_edit ? '<button type="button" class="primary" data-edit-profile>Edit profile</button>' : '');
+    const picture = httpUrl(data.fields.profile_image_url) || httpUrl(data.fields.logo_url);
+    const fields = definitions.filter(field => field.key !== 'name' && data.fields[field.key]);
+    const facts = fields.filter(field => !field.key.endsWith('_url') && !longProfileFields.has(field.key));
+    const descriptions = fields.filter(field => longProfileFields.has(field.key));
+    const links = fields.filter(field => field.key.endsWith('_url')).flatMap(field => {
+      const url = httpUrl(data.fields[field.key]);
+      return url ? [`<li><a class="button-link" href="${esc(url)}" target="_blank" rel="noopener noreferrer">
+        ${esc(fieldLabel(field))} <span aria-hidden="true">↗</span></a></li>`] : [];
+    });
+    body.innerHTML = (picture ? `<img class="draft-artwork-preview" src="${esc(picture)}" alt="" referrerpolicy="no-referrer">` : '')
+      + (facts.length ? `<dl class="profile-facts">${facts.map(field =>
+        `<div><dt>${esc(fieldLabel(field))}</dt><dd>${esc(data.fields[field.key])}</dd></div>`).join('')}</dl>` : '')
+      + descriptions.map(field => `<section class="profile-description"><h3>${esc(fieldLabel(field))}</h3>
+        <p>${esc(data.fields[field.key])}</p></section>`).join('')
+      + (links.length ? `<section class="profile-links"><h3>Links</h3><ul>${links.join('')}</ul></section>` : '')
+      + (data.can_edit ? '<div class="actions detail-actions"><button type="button" class="primary" data-edit-profile>Edit profile</button></div>' : '');
     const edit = body.querySelector('[data-edit-profile]');
     if (edit) edit.onclick = () => {
       if (context.admin) { reset(); onAdminEdit(table, id); }

@@ -184,6 +184,12 @@ td:first-child { min-width: 9rem; }
 .draft-file[data-artwork-drop] { padding: 1rem; border: 1px dashed var(--active-line); border-radius: var(--radius); }
 #directory-profile, #client-event-details { width: min(45rem, calc(100% - 1.5rem)); }
 #directory-profile > header, #client-event-details > header { justify-content: space-between; }
+#directory-profile h2, [data-profile-body] { min-width: 0; overflow-wrap: anywhere; }
+.profile-facts { grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); gap: .65rem 1rem; }
+.profile-description, .profile-links { margin-top: 1rem; }
+.profile-description p { color: var(--text); white-space: pre-wrap; }
+.profile-links ul { display: flex; flex-wrap: wrap; gap: .45rem; margin: .4rem 0 0; padding: 0; list-style: none; }
+.profile-links .button-link { gap: .35rem; background: var(--raised); }
 .membership-editor { max-width: 42rem; margin-top: 1rem; }
 .membership-editor summary { cursor: pointer; }
 #access-directory select { width: 100%; min-width: 10rem; }
@@ -296,6 +302,8 @@ dd { margin: 0; white-space: pre-wrap; }
 .draft-section .draft-details-row { gap: .55rem .75rem; margin-block: .5rem; }
 .draft-identity { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
 .draft-location { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.draft-venue { min-width: 0; }
+.draft-directory-actions { display: flex; flex-wrap: wrap; gap: .35rem .95rem; margin-block: .45rem 0; }
 .draft-schedule { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .draft-picker { display: grid; gap: .25rem; min-width: 0; align-content: start; }
 .draft-picker-search > summary { cursor: pointer; color: var(--cyan); font-size: .8rem; }
