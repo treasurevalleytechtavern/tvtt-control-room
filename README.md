@@ -2,7 +2,7 @@
 
 Centralized music and venue management platform powered by TVTT Core. Event management, artist registries, promotional tools, media management and multi-website publishing.
 
-Control Room gives TVTT Core platform administrators an operations workspace and gives organization members a landing page for their assigned organizations. The original `tvtt-show-manager.html` and its workbook and JSON workflows remain available beside it.
+Control Room gives TVTT Core platform administrators an operations workspace and gives members a workspace for each assigned organization. The original `tvtt-show-manager.html` and its workbook and JSON workflows remain available beside it.
 
 ## Start locally
 
@@ -39,6 +39,20 @@ See the [public release and hosting guide](PUBLIC-RELEASE.md) for the static bui
 Platform administrators can open **Access Management**, choose an organization, and paste the user's UUID from **Authentication → Users** in the TVTT Core Supabase dashboard. Look up the membership, choose a role and status, and save. The account must already exist in Supabase Auth. Set an existing membership to **Inactive** to revoke organization access. If someone else changed the membership, look it up again before saving.
 
 Apply the [membership editor migration](supabase/migrations/20261201000100_control_room_membership_editor.sql) as the `postgres` role in the TVTT Core SQL Editor before publishing this version. It adds the audited save function and uses existing organization and membership policies. Apply the [organization access migration](supabase/migrations/20261201000000_control_room_organization_access.sql) in environments that lack the client landing page endpoint. This workflow uses the browser publishable key and the administrator's signed-in session.
+
+## Client submissions and website approval
+
+- **Contributors** can start an event, save incomplete drafts, edit their own drafts, add artwork, request missing directory entries and submit for review. A submission needs an event name and show date.
+- New submissions use the selected organization as the client. A venue organization’s venue is preselected when it can be identified. An artist organization’s artist is added first in the lineup. When several owned records match and no single record has the organization’s name, the submitter chooses the right one.
+- **Editors** can also propose changes to existing events and review submitted work. **Apply to TVTT Core** saves the accepted change when the event has no website approval. Changes affecting already approved events require an Owner or TVTT administrator.
+- **Owners** can apply and publish to active websites owned by their organization. They can manage organization artwork and grant Editor, Contributor, or Viewer access to existing, confirmed accounts. TVTT still issues Auth invitations and grants Owner and organization administrator access. The legacy organization `admin` role has Owner permissions. Platform administrators review submissions across organizations and handle events that feed multiple organizations’ websites.
+- Artists, promoters, and venues open their directory profiles from the event. The record’s owning organization controls profile editing. TVTT platform administrators can edit any profile through the existing record manager.
+
+**Booking status** uses the existing event status, independent of website approval. Unknown admissions and availability use the existing **Unknown** options. The official event or announcement link uses the existing event information URL. Directory requests appear in the submission and create research tasks when submitted. The workflow uses one private submission table for revisions and the existing event, ticket, directory, media, membership, and publication records when applying changes.
+
+The artwork picker accepts JPEG, PNG, WebP, GIF and PDF up to 20 MB, and external image URLs. TVTT-hosted uploads stay in private Storage through review. On approval, JPEG, PNG and WebP copies are sized for the web and served as WebP. GIF and PDF copies retain their formats. Originals remain in private Storage and Owners can open them from the organization artwork library. Detaching artwork removes the event link. External images remain hosted by their original provider. Website consumers can use the additive `external_url` field in `published_event_assets` to display approved external artwork.
+
+Apply the [submissions migration](supabase/migrations/20261202000000_control_room_event_submissions.sql) and then the [linked directory profiles migration](supabase/migrations/20261202000100_control_room_linked_directory_profiles.sql) to staging before deploying the app. They depend on the existing organization, event history and unified editor SQL. The submissions migration retires the prior client save, confirmation, and publishing RPCs. Deploy the database and app changes together. In staging, verify signed Storage reads and uploads with Contributor, Editor and Owner accounts, approve and replace a live poster, and confirm the existing website consumers load the approved feed. Retry interrupted artwork transfers from **Resume approval**. If a canonical event changes during an artwork release, TVTT can decline the stale submission and review the prepared public files before opening a new proposal.
 
 ## Manage genres
 

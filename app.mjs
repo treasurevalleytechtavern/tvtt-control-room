@@ -2,6 +2,8 @@ import { connect, isAdministrator, readWorkspace, readAccountMemberships, saveTi
   supportsRelationshipDetach, detachRecordRelationship, relationshipKeys, registerPrivateAsset, assetStoragePreview } from './core.mjs';
 import { buildWorkspace, inClientScope, dashboard, isHistoricalRecord, eventGenreIds, label, clock, httpUrl, assetImageCandidates, assetLinkUrl, byDate } from './domain.mjs';
 import { createRecordsWorkspace } from './records.mjs';
+import { createClientWorkspace } from './client-workspace.mjs';
+import { createClientEventDetails, createDirectoryProfiles, directoryLink } from './directory-profiles.mjs';
 import { createEventEditor } from './event-editor.mjs';
 import { recordTypes } from './record-fields.mjs';
 import { createMyAccount } from './my-account.mjs';
@@ -41,9 +43,7 @@ const state = {
   membershipLookup: null,
   accessDirectoryRequest: null,
   displayNameEdit: null,
-  contributorDraft: null,
-  clientEvents: [], clientEventRequest: null, clientEdit: null,
-  clientEditorWork: null, clientPublish: null,
+  clientEvents: [], clientEventRequest: null, clientEditorWork: null,
 };
 const myAccount = createMyAccount($('my-account'), user => {
   if (state.user?.id !== user?.id) return;
@@ -78,6 +78,37 @@ const unifiedEditor = createEventEditor($('unified-event-editor'), {
     if (id) openEvent(id);
   },
 });
+const clientEditorDialog = $('unified-event-editor').cloneNode(true);
+clientEditorDialog.id = 'client-event-editor';
+clientEditorDialog.setAttribute('aria-labelledby', 'client-event-editor-title');
+clientEditorDialog.querySelector('h2').id = 'client-event-editor-title';
+$('unified-event-editor').after(clientEditorDialog);
+const clientWorkspace = createClientWorkspace({
+  editorDialog: clientEditorDialog, reviewDialog: $('publish-client-show'),
+  adminPanel: $('admin-submissions'), clientPanel: $('client-submissions'),
+  artworkPanel: $('client-artwork'), memberPanel: $('client-members'),
+  getClient: () => state.user && state.client,
+  onProfile: (...args) => void directoryProfiles.open(...args),
+  getOrganizations: () => (state.data?.organizations ?? []).filter(org => org.status === 'active').sort((a, b) => a.name.localeCompare(b.name)),
+  onChange: () => {
+    if (state.platformAdmin) return refreshData();
+    const org = selectedClientOrganization();
+    if (org) return loadClientEvents(org);
+  },
+});
+const directoryProfiles = createDirectoryProfiles($('directory-profile'), {
+  getClient: () => state.user && state.client,
+  onAdminEdit: (table, id) => openManagement(table, id, 'edit'),
+  onSaved: context => {
+    if ($('client-event-details').open && context.organization && context.event) {
+      return clientEventDetails.open(context.organization, context.event);
+    }
+  },
+});
+const clientEventDetails = createClientEventDetails($('client-event-details'), {
+  getClient: () => state.user && state.client,
+  onProfile: (...args) => void directoryProfiles.open(...args),
+});
 const managedScreens = {
   events: ['events', 'event'], publishing: ['event_publications', 'website destination'],
   websites: ['websites', 'website'],
@@ -98,6 +129,7 @@ const eventRelationships = {
 
 const screenInfo = {
   dashboard: ['Dashboard', 'Booking, promotion, and publishing queues.'],
+  submissions: ['Submissions', 'Client drafts, proposed changes, and website approvals.'],
   events: ['Events', 'Booking status, lineups, tickets, and website destinations.'],
   publishing: ['Publishing', 'Website destinations and approval status for each event.'],
   websites: ['Websites', 'View and manage client websites and publishing settings.'],
@@ -158,7 +190,7 @@ const administratorLabels = {
 };
 const organizationRole = role => role === 'admin' ? 'Organization administrator' : `Organization ${role}`;
 const clientEditorRoles = new Set(['owner', 'admin', 'editor']);
-const canSubmitClientDraft = role => role === 'contributor' || clientEditorRoles.has(role);
+const selectedClientOrganization = () => state.clientOrganizations?.find(row => row.id === $('client-organization').value);
 
 function renderAccount() {
   if (!state.user) return;
@@ -221,7 +253,7 @@ function renderClientOrganization() {
   if (!organization) return;
   $('client-title').textContent = organization.name;
   $('client-role').textContent = organizationRole(organization.role);
-  $('contributor-draft').hidden = !canSubmitClientDraft(organization.role);
+  void clientWorkspace.load(organization.id, organization.role);
   void loadClientEvents(organization);
   renderAccount();
 }
@@ -263,19 +295,17 @@ async function loadClientEvents(organization, append = false) {
       const title = escape(row.name);
       const publication = row.publication_status === 'approved' ? 'Approved' : draft ? 'Private draft' : 'Private event';
       const metadata = escape(join(row.event_date, publication, row.has_ended && 'Past'));
-      const canChange = editor && row.event_date && !row.has_ended;
-      const edit = canChange && draft
-        ? ` <button class="record-link" type="button" data-client-edit="${escape(row.id)}" aria-label="Edit ${title}">Edit draft</button>` : '';
+      const edit = editor && !row.has_ended
+        ? ` <button class="record-link" type="button" data-client-edit="${escape(row.id)}">Propose changes</button>` : '';
       const description = row.short_description ? `<p>${escape(row.short_description)}</p>` : '';
-      const review = state.clientEditorWork?.reviews.find(item => item.id === row.id);
-      const confirm = canChange && state.clientEditorWork && (row.status === 'pending' || review?.needs_confirmation)
-        ? ` <button class="record-link" type="button" data-client-confirm="${escape(row.id)}">Confirm booking</button>` : '';
-      const publish = canChange && row.status === 'active' && !review?.needs_confirmation && clientPublishDestinations(row.id).length
-        ? ` <button class="record-link" type="button" data-client-publish="${escape(row.id)}">Publish show</button>` : '';
-      const archive = editor && row.has_ended
-        ? ` <button class="record-link" type="button" data-client-archive="${escape(row.id)}" aria-label="Archive ${title}">Archive</button>` : '';
-      return `<li id="client-event-${escape(row.id)}" tabindex="-1"><strong>${title}</strong><br>
-        <span class="count">${metadata}</span>${edit}${confirm}${publish}${archive}${description}</li>`;
+      const archive = ['owner','admin'].includes(organization.role) && row.has_ended
+        ? ` <button class="record-link" type="button" data-client-archive="${escape(row.id)}">Archive</button>` : '';
+      const publish = ['owner','admin'].includes(organization.role) && !row.has_ended && row.status === 'active'
+        && row.event_date && state.clientEditorWork?.websites.some(site => site.status === 'active')
+        ? ` <button class="record-link" type="button" data-client-publish="${escape(row.id)}">Publish to website</button>` : '';
+      return `<li id="client-event-${escape(row.id)}" tabindex="-1">
+        <button class="record-link" type="button" data-client-event="${escape(row.id)}">${title}</button><br>
+        <span class="count">${metadata}</span>${edit}${publish}${archive}${description}</li>`;
     }).join('')}</ul>`;
   } catch (error) {
     if (!request.signal.aborted) status.textContent = error.code === 'PGRST202'
@@ -283,12 +313,6 @@ async function loadClientEvents(organization, append = false) {
   } finally {
     if (state.clientEventRequest === request) more.disabled = false;
   }
-}
-
-function clientPublishDestinations(eventId) {
-  const work = state.clientEditorWork;
-  return work?.websites.filter(site => site.status === 'active' && !work.publications.some(publication =>
-    publication.event_id === eventId && publication.website_id === site.id)) ?? [];
 }
 
 function renderClientEditorWork(result) {
@@ -314,146 +338,19 @@ function renderClientEditorWork(result) {
   }).join('')}</ul>`;
 }
 
-async function updateClientBooking(organization, event, archive = false) {
-  if (state.clientEdit) {
-    contributorDraftStatus('Save or cancel the current draft edit first.', true);
-    return;
-  }
-  if (archive && !window.confirm(`Archive ${event.name}? It will be removed from the event list.`)) return;
+async function archiveClientEvent(organization, button) {
+  const entry = state.clientEvents.find(row => row.id === button.dataset.clientArchive);
+  if (!entry?.has_ended || !window.confirm(`Archive ${entry.name}?`)) return;
+  button.disabled = true;
+  const { error } = await state.client.rpc('archive_control_room_client_event', {
+    target_organization: organization.id, target_event: entry.id, expected_updated_at: entry.updated_at,
+  });
+  if (selectedClientOrganization()?.id !== organization.id) return;
   const status = $('client-edit-status');
-  setContributorDraftBusy(true);
-  status.classList.remove('error');
-  status.textContent = archive ? 'Archiving show…' : 'Confirming booking…';
-  const generation = state.generation;
-  try {
-    const { error } = await state.client.rpc(archive ? 'archive_control_room_client_event' : 'confirm_control_room_client_show', {
-      target_organization: organization.id, target_event: event.id, expected_updated_at: event.updated_at,
-    });
-    if (generation !== state.generation) return;
-    if (error) throw error;
-    status.textContent = archive ? 'Show archived.' : 'Booking confirmed.';
-    void loadClientEvents(organization);
-  } catch (error) {
-    if (generation !== state.generation) return;
-    status.classList.add('error');
-    status.textContent = ['40001', '22023', '42501'].includes(error.code) ? error.message
-      : archive ? 'Could not archive the show.' : 'Could not confirm the booking.';
-    if (error.code === '40001') void loadClientEvents(organization);
-  } finally {
-    if (generation === state.generation) setContributorDraftBusy(false);
-  }
-}
-
-function closeClientPublish() {
-  state.clientPublish = null;
-  $('publish-client-show').close();
-  $('publish-client-show-error').textContent = '';
-  $('client-publish-website').replaceChildren();
-  $('client-publish-website').disabled = $('submit-client-publish').disabled = $('cancel-client-publish').disabled = false;
-}
-
-async function publishClientShow(event) {
-  event.preventDefault();
-  const pending = state.clientPublish;
-  if (!pending || $('submit-client-publish').disabled) return;
-  const destination = $('client-publish-website').value;
-  $('client-publish-website').disabled = $('submit-client-publish').disabled = $('cancel-client-publish').disabled = true;
-  $('publish-client-show-error').textContent = '';
-  try {
-    const { error } = await state.client.rpc('publish_control_room_client_show', {
-      target_organization: pending.organization.id, target_event: pending.event.id,
-      target_website: destination, expected_updated_at: pending.event.updated_at,
-    });
-    if (state.clientPublish !== pending) return;
-    if (error) throw error;
-    closeClientPublish();
-    $('client-edit-status').classList.remove('error');
-    $('client-edit-status').textContent = 'Show published to the selected website feed.';
-    void loadClientEvents(pending.organization);
-  } catch (error) {
-    if (state.clientPublish !== pending) return;
-    $('publish-client-show-error').textContent = ['40001', '22023', '42501'].includes(error.code)
-      ? error.message : 'Could not confirm publication. Check the website before retrying.';
-    if (error.code === '40001') void loadClientEvents(pending.organization);
-  } finally {
-    if (state.clientPublish === pending) {
-      $('client-publish-website').disabled = $('submit-client-publish').disabled = $('cancel-client-publish').disabled = false;
-    }
-  }
-}
-
-function resetContributorDraft() {
-  state.contributorDraft = null;
-  state.clientEdit = null;
-  $('contributor-draft').reset();
-  $('client-draft-title').textContent = 'Submit an event draft';
-  $('submit-contributor-draft').textContent = 'Submit for review';
-  $('cancel-client-edit').hidden = true;
-  setContributorDraftBusy(false);
-  contributorDraftStatus('');
-  $('client-edit-status').textContent = '';
-  $('client-edit-status').classList.remove('error');
-}
-
-function setContributorDraftBusy(busy) {
-  $('client-organization').disabled = busy;
-  $('contributor-draft').querySelector('fieldset').disabled = busy;
-  $('submit-contributor-draft').disabled = busy;
-  $('cancel-client-edit').disabled = busy;
-}
-
-function contributorDraftStatus(message, error = false) {
-  $('contributor-draft-status').textContent = message;
-  $('contributor-draft-status').classList.toggle('error', error);
-}
-
-async function submitContributorDraft(event) {
-  event.preventDefault();
-  const organization = state.clientOrganizations?.find(row => row.id === $('client-organization').value);
-  const editing = state.clientEdit;
-  if (!organization || $('submit-contributor-draft').disabled || (editing
-    ? !clientEditorRoles.has(organization.role) : !canSubmitClientDraft(organization.role))) return;
-  const fields = {
-    target_organization: organization.id,
-    event_name: $('contributor-event-name').value.trim(),
-    show_date: $('contributor-event-date').value,
-    event_description: $('contributor-event-description').value.trim(),
-  };
-  if (!fields.event_name) {
-    contributorDraftStatus('Enter an event name.', true);
-    $('contributor-event-name').focus();
-    return;
-  }
-  const key = JSON.stringify(fields);
-  const submission = state.contributorDraft?.key === key ? state.contributorDraft : { key, id: crypto.randomUUID() };
-  state.contributorDraft = submission;
-  setContributorDraftBusy(true);
-  contributorDraftStatus('Submitting draft…');
-  try {
-    const { data, error } = editing
-      ? await state.client.rpc('edit_control_room_client_draft', { ...fields,
-        target_event: editing.id, expected_updated_at: editing.updated_at })
-      : await state.client.rpc('submit_control_room_event_draft', { ...fields, request_id: submission.id });
-    if (state.contributorDraft !== submission) return;
-    if (error || !data) throw error ?? new Error('The save was not confirmed.');
-    resetContributorDraft();
-    if (editing) {
-      $('client-edit-status').textContent = 'Draft saved.';
-    } else contributorDraftStatus('Draft submitted for review. It is private.');
-    void loadClientEvents(organization);
-  } catch (error) {
-    if (state.contributorDraft !== submission) return;
-    const messages = {
-      '42501': 'Your membership does not allow this action.',
-      '22023': 'Check the event name, date, and description.',
-      '40001': 'This draft has changed. Reopen it from the events list.',
-      PGRST202: 'Draft submission is waiting for the TVTT Core database migration.',
-    };
-    contributorDraftStatus(messages[error.code] ?? 'Could not confirm submission. Retry with the same details.', true);
-    if (editing && error.code === '40001') void loadClientEvents(organization);
-  } finally {
-    if (state.contributorDraft === submission) setContributorDraftBusy(false);
-  }
+  status.textContent = error?.message || 'Event archived.';
+  status.classList.toggle('error', Boolean(error));
+  if (!error) void loadClientEvents(organization);
+  else button.disabled = false;
 }
 
 function clearWorkspace() {
@@ -498,11 +395,13 @@ function clearWorkspace() {
   $('client-status').textContent = '';
   $('client-status').hidden = true;
   state.clientEventRequest?.abort();
-  closeClientPublish();
+  clientWorkspace.reset();
+  directoryProfiles.reset();
+  clientEventDetails.reset();
   state.clientEditorWork = null;
   state.clientEvents = [];
   $('client-event-list').replaceChildren();
-  resetContributorDraft();
+  $('client-edit-status').textContent = '';
   $('membership-editor').reset();
   $('membership-tools').open = false;
   state.accessDirectoryRequest?.abort();
@@ -1199,6 +1098,8 @@ function render() {
   }
   const managing = state.screen === 'records';
   const managingAccess = state.screen === 'access';
+  const reviewing = state.screen === 'submissions';
+  $('admin-submissions').hidden = !reviewing;
   $('client').disabled = !state.data || managing || managingAccess;
   const managed = managedScreens[state.screen];
   $('new-screen-record').hidden = !managed;
@@ -1207,16 +1108,16 @@ function render() {
   if (managing && state.returnScreen) {
     $('back-to-screen').textContent = state.returnEvent ? 'Back to event' : `Back to ${screenInfo[state.returnScreen][0]}`;
   }
-  $('controls').hidden = !state.data || state.screen === 'dashboard' || managing || managingAccess;
+  $('controls').hidden = !state.data || state.screen === 'dashboard' || managing || managingAccess || reviewing;
   $('records').hidden = !managing;
-  $('results').hidden = managing || managingAccess;
+  $('results').hidden = managing || managingAccess || reviewing;
   $('access-management').hidden = !managingAccess;
   $('past-label').hidden = state.screen !== 'events';
   $('past-items-label').hidden = state.screen === 'events' || !datedScreens[state.screen];
   $('past-items-caption').textContent = state.screen === 'media' ? 'Include past and archived items' : 'Include past items';
   $('inactive-sites-label').hidden = state.screen !== 'websites';
   $('venue-region-label').hidden = $('venue-local-label').hidden = state.screen !== 'venues';
-  if (!state.data || managing || managingAccess) return;
+  if (!state.data || managing || managingAccess || reviewing) return;
   const scope = inClientScope(state.data, state.scope);
   $('results').innerHTML = state.screen === 'dashboard' ? renderDashboard(scope) : renderList(scope);
 }
@@ -1358,7 +1259,7 @@ function openEvent(id, message = '', section = state.inspectedEvent === id ? sta
     .sort((a, b) => (a.billing_order ?? Infinity) - (b.billing_order ?? Infinity))
     .map(row => {
       const name = data.artistById.get(row.artist_id)?.name || 'lineup entry';
-      return escape(join(name, label(row.role), label(row.appearance_status),
+      return directoryLink('artists', row.artist_id, name) + ' · ' + escape(join(label(row.role), label(row.appearance_status),
         row.announcement_at && `Announces ${clock(row.announcement_at, timezone)}`))
         + eventEditButton('event_artists', name, row.id) + eventDetachButton('event_artists', row.artist_id, name);
     });
@@ -1389,13 +1290,14 @@ function openEvent(id, message = '', section = state.inspectedEvent === id ? sta
     .map(genreId => data.genreById.get(genreId)?.name).filter(Boolean).sort((a, b) => a.localeCompare(b));
   const promoters = (data.promotersByEvent.get(id) || []).map(row => {
     const name = data.promoterById.get(row.promoter_id)?.name || 'promoter';
-    return escape(join(name, label(row.role))) + eventDetachButton('event_promoters', row.promoter_id, name);
+    return directoryLink('promoters', row.promoter_id, name) + ' · ' + escape(label(row.role))
+      + eventDetachButton('event_promoters', row.promoter_id, name);
   });
   const tours = (data.toursByEvent.get(id) || []).map(row => {
     const name = data.tourById.get(row.tour_id)?.name || 'tour';
     return escape(join(name, row.is_primary && 'Primary tour')) + eventDetachButton('event_tours', row.tour_id, name);
   });
-  const overview = `<section><h3>Event details</h3>${detailFields([
+  const overview = `<section><h3>Event details</h3>${venue ? `<p>Venue ${directoryLink('venues', venue.id, venueLabel(venue))}</p>` : ''}${detailFields([
     ['Client', data.organizationById.get(event.organization_id)?.name],
     ['Booking', label(event.status)], ['Global approval', label(event.publication_status)],
     ['Verification', label(event.verification_status)], ['Event type', label(event.event_type)],
@@ -1421,6 +1323,7 @@ function openEvent(id, message = '', section = state.inspectedEvent === id ? sta
     ? `<div class="actions detail-actions">
         <button id="upload-asset" type="button" class="primary">Upload asset</button>
         <button id="attach-asset" type="button">Attach existing</button>
+        ${event.organization_id ? '<button id="review-event-artwork" type="button">Review or replace artwork</button>' : ''}
         ${assets.length && !state.canDetachRelationships && state.localSetup ? '<button id="setup-detach" type="button">Enable attachment removal</button>' : ''}
       </div>` : '', true);
   const notesPanel = `<section><h3>Notes and tasks</h3><div class="actions detail-actions">
@@ -1678,6 +1581,23 @@ function beginTicketEdit(ticketId) {
 }
 
 $('inspector-content').addEventListener('click', event => {
+  const profile = event.target.closest('[data-directory-record]');
+  if (profile) {
+    void directoryProfiles.open(profile.dataset.directoryTable, profile.dataset.directoryRecord, { admin: true });
+    return;
+  }
+  if (event.target.closest('#review-event-artwork')) {
+    const record = state.data?.eventById.get(state.inspectedEvent);
+    if (state.platformAdmin && record?.organization_id && canLeaveEventEdit()) {
+      $('inspector').close();
+      state.screen = 'submissions';
+      state.scope = record.organization_id;
+      $('client').value = state.scope;
+      render();
+      void clientWorkspace.loadAdmin(state.scope).then(() => clientWorkspace.openEvent(record.id, state.scope, 'media'));
+    }
+    return;
+  }
   const button = event.target.closest('button');
   if (button?.id === 'add-ticket' || button?.dataset.ticket) beginTicketEdit(button.dataset.ticket);
   if (button?.id === 'attach-asset' || button?.id === 'upload-asset') beginAssetEdit(button.id);
@@ -1966,7 +1886,7 @@ $('inspector').addEventListener('close', () => {
   state.eventDraft = null;
 });
 window.addEventListener('beforeunload', event => {
-  if (!state.eventDraft?.dirty && !records.hasDraft() && !unifiedEditor.hasDraft()) return;
+  if (!state.eventDraft?.dirty && !records.hasDraft() && !unifiedEditor.hasDraft() && !clientWorkspace.hasDraft()) return;
   event.preventDefault();
   event.returnValue = '';
 });
@@ -2111,63 +2031,24 @@ $('account').addEventListener('keydown', event => {
 
 $('retry-auth').addEventListener('click', start);
 $('client-organization').addEventListener('change', () => {
-  resetContributorDraft();
+  $('client-edit-status').textContent = '';
   renderClientOrganization();
 });
 $('load-more-client-events').addEventListener('click', () => {
   const organization = state.clientOrganizations?.find(row => row.id === $('client-organization').value);
   if (organization && !$('load-more-client-events').disabled) void loadClientEvents(organization, true);
 });
-$('contributor-draft').addEventListener('submit', submitContributorDraft);
 $('client-event-list').addEventListener('click', event => {
-  const confirm = event.target.closest('[data-client-confirm]');
-  const publish = event.target.closest('[data-client-publish]');
-  const archive = event.target.closest('[data-client-archive]');
-  if (confirm || publish || archive) {
-    const organization = state.clientOrganizations?.find(row => row.id === $('client-organization').value);
-    const eventId = confirm?.dataset.clientConfirm ?? publish?.dataset.clientPublish ?? archive.dataset.clientArchive;
-    const show = state.clientEvents.find(row => row.id === eventId);
-    if (!show || !clientEditorRoles.has(organization?.role) || $('submit-contributor-draft').disabled) return;
-    if (confirm || archive) {
-      if (Boolean(archive) === show.has_ended) void updateClientBooking(organization, show, Boolean(archive));
-      return;
-    }
-    if (state.clientEdit) {
-      contributorDraftStatus('Save or cancel the draft edit before publishing.', true);
-      return;
-    }
-    const destinations = clientPublishDestinations(show.id);
-    if (!destinations.length) return;
-    state.clientPublish = { organization, event: show };
-    $('publish-client-show-name').textContent = show.name;
-    replaceOptions($('client-publish-website'), destinations.map(site => option(site.id, site.name)), '');
-    $('publish-client-show').showModal();
-    return;
+  const button = event.target.closest('button');
+  const organization = selectedClientOrganization();
+  if (!button || !organization) return;
+  if (button.dataset.clientEvent) void clientEventDetails.open(organization.id, button.dataset.clientEvent);
+  if (button.dataset.clientEdit && clientEditorRoles.has(organization.role)) clientWorkspace.openEvent(button.dataset.clientEdit, organization.id);
+  if (button.dataset.clientArchive && ['owner','admin'].includes(organization.role)) void archiveClientEvent(organization, button);
+  if (button.dataset.clientPublish && ['owner','admin'].includes(organization.role)) {
+    const row = state.clientEvents.find(entry => entry.id === button.dataset.clientPublish);
+    if (row) void clientWorkspace.publishEvent(row, organization.id, button);
   }
-  const button = event.target.closest('[data-client-edit]');
-  const draft = button && state.clientEvents.find(row => row.id === button.dataset.clientEdit);
-  if (!draft?.event_date || draft.has_ended || $('submit-contributor-draft').disabled) return;
-  resetContributorDraft();
-  state.clientEdit = draft;
-  $('client-draft-title').textContent = 'Edit event draft';
-  $('submit-contributor-draft').textContent = 'Save draft';
-  $('cancel-client-edit').hidden = false;
-  $('contributor-event-name').value = draft.name;
-  $('contributor-event-date').value = draft.event_date ?? '';
-  $('contributor-event-description').value = draft.short_description ?? '';
-  $('contributor-draft').hidden = false;
-  $('contributor-event-name').focus();
-});
-$('publish-client-show-form').addEventListener('submit', publishClientShow);
-$('cancel-client-publish').addEventListener('click', closeClientPublish);
-$('publish-client-show').addEventListener('cancel', event => {
-  event.preventDefault();
-  if (!$('cancel-client-publish').disabled) closeClientPublish();
-});
-$('cancel-client-edit').addEventListener('click', () => {
-  const previous = state.clientEdit?.id;
-  resetContributorDraft();
-  [...$('client-event-list').querySelectorAll('[data-client-edit]')].find(button => button.dataset.clientEdit === previous)?.focus();
 });
 $('membership-organization').addEventListener('change', resetMembershipEditor);
 $('add-membership-organization').addEventListener('click', () => openRelatedRecord('organizations', {
@@ -2212,6 +2093,7 @@ $('edit-display-name').addEventListener('cancel', event => {
 $('refresh').addEventListener('click', () => {
   if (state.screen === 'records') void records.reload();
   else if (state.screen === 'access') void loadAccessDirectory();
+  else if (state.screen === 'submissions') void clientWorkspace.loadAdmin(state.scope);
   else void refreshData();
 });
 $('new-screen-record').addEventListener('click', () => openManagement(managedScreens[state.screen]?.[0], undefined, 'new'));
@@ -2222,6 +2104,7 @@ $('client').addEventListener('change', event => {
   state.scope = event.target.value;
   state.limit = tableLimit;
   render();
+  if (state.screen === 'submissions') void clientWorkspace.loadAdmin(state.scope);
   renderAccount();
 });
 $('add-client-organization').addEventListener('click', () => openRelatedRecord('organizations', {
@@ -2255,6 +2138,7 @@ $('navigation').addEventListener('click', event => {
   $('sort').replaceChildren();
   render();
   if (state.screen === 'access') void loadAccessDirectory();
+  if (state.screen === 'submissions') void clientWorkspace.loadAdmin(state.scope);
   $('screen-title').focus();
 });
 $('results').addEventListener('click', event => {

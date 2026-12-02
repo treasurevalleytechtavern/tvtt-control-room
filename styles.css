@@ -161,15 +161,29 @@ td:first-child { min-width: 9rem; }
 .gate-card, .script-notice { border: 1px solid var(--active-line); border-radius: var(--radius); padding: clamp(1rem, 3vw, 1.75rem); background: #070707ed; box-shadow: 0 0 32px #63e0e514; }
 .gate-card h2 { font: 400 2rem/1 var(--display-font); }
 .script-notice { width: min(26rem, calc(100% - 2rem)); margin: 1rem auto; }
-.client-workspace { width: min(38rem, calc(100% - 2rem)); margin: clamp(2.5rem, 12vh, 8rem) auto; }
+.client-workspace { width: min(58rem, calc(100% - 2rem)); margin: clamp(1.5rem, 6vh, 4rem) auto; }
 .client-workspace h1 { margin: .3rem 0 .9rem; overflow-wrap: anywhere; }
 #client-switcher { display: grid; gap: .3rem; margin-bottom: .9rem; }
 .client-workspace select { min-width: 0; width: 100%; }
 .client-workspace .error { margin-top: .75rem; }
-#client-events, #client-editor-work, #contributor-draft { margin-top: 1.2rem; padding-top: 1rem; border-top: 1px solid var(--line); }
-#client-event-list ul { padding-inline-start: 1.2rem; }
-#client-event-list li + li { margin-top: .55rem; }
-#contributor-draft-status:not(:empty) { margin-top: .75rem; }
+#client-events, #client-editor-work, #client-submissions, #client-members, #client-artwork {
+  margin-top: 1.2rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
+}
+#client-event-list ul, [data-submission-list] ul { list-style: none; padding: 0; }
+#client-event-list li, [data-submission-list] li {
+  padding: .65rem .85rem;
+  margin-block: .5rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow-wrap: anywhere;
+}
+[data-submission-list] .actions, [data-member-list] .actions { margin-block: .35rem; }
+.draft-artwork-preview { display: block; max-width: min(100%, 24rem); max-height: 18rem; object-fit: contain; margin: .5rem 0; }
+.draft-file[data-artwork-drop] { padding: 1rem; border: 1px dashed var(--active-line); border-radius: var(--radius); }
+#directory-profile, #client-event-details { width: min(45rem, calc(100% - 1.5rem)); }
+#directory-profile > header, #client-event-details > header { justify-content: space-between; }
 .membership-editor { max-width: 42rem; margin-top: 1rem; }
 .membership-editor summary { cursor: pointer; }
 #access-directory select { width: 100%; min-width: 10rem; }
@@ -276,6 +290,9 @@ dd { margin: 0; white-space: pre-wrap; }
 .draft-section > div, .draft-setup > p, .draft-setup > .actions { padding: .55rem .65rem; }
 .draft-section .event-fields { margin: .35rem 0; align-items: start; }
 .draft-section .event-fields label { min-width: 0; align-content: start; }
+.draft-date-time { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: .35rem;
+  min-width: 0; margin: 0; padding: .25rem .45rem .45rem; border: 1px solid var(--line); border-radius: 5px; }
+.draft-date-time legend { padding-inline: .2rem; color: var(--text); font-size: .875rem; }
 .draft-section .draft-details-row { gap: .55rem .75rem; margin-block: .5rem; }
 .draft-identity { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
 .draft-location { grid-template-columns: repeat(2, minmax(0, 1fr)); }

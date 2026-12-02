@@ -43,6 +43,34 @@ export function newEventDraft(snapshot, scope) {
   };
 }
 
+const reviewOnlyFields = ['organization_id', 'slug', 'publication_status', 'verification_status',
+  'display_mode', 'seo_title', 'seo_description'];
+
+export function restoreSubmission(draft, changes = {}) {
+  Object.assign(draft.event, changes.event);
+  for (const [section, key] of Object.entries(rowKeys)) {
+    const removed = new Set(changes.detach?.[section]);
+    const rows = new Map(draft[section].filter(row => !removed.has(row[key])).map(row => [row[key], row]));
+    for (const change of changes[section] || []) rows.set(change[key], { ...rows.get(change[key]), ...change });
+    draft[section] = [...rows.values()];
+  }
+  draft.submission_note = changes.submission_note || '';
+  draft.directory_request = changes.directory_request || '';
+  draft.matchWebsites = false;
+}
+
+export function serializeSubmission(draft, snapshot, artwork) {
+  const changes = serializeEventDraft(draft, snapshot, []);
+  for (const field of reviewOnlyFields) delete changes.event[field];
+  delete changes.match_websites;
+  const attached = new Set(draft.media.map(row => row.asset_id));
+  if (artwork.some(row => attached.has(row.id))) changes.artwork = artwork.filter(row => attached.has(row.id));
+  for (const field of ['submission_note', 'directory_request']) {
+    if (draft[field]?.trim()) changes[field] = draft[field].trim();
+  }
+  return changes;
+}
+
 function linkedToOrganization(directory, organization, registry, links, key) {
   if (!organization) return [];
   const sites = new Set(directory.websites.filter(site => site.organization_id === organization && ['active', 'development'].includes(site.status))
@@ -58,6 +86,27 @@ export function associatedVenues(directory, organization) {
 export function associatedArtists(directory, organization) {
   return linkedToOrganization(directory, organization, 'artists', 'website_artists', 'artist_id')
     .filter(artist => !['inactive', 'disbanded', 'hiatus'].includes(artist.activity_status));
+}
+
+export function submissionOrganizationDefaults(directory, organizationId) {
+  const organization = directory.organizations.find(row => row.id === organizationId);
+  if (!organization) return {};
+  const normalizeName = name => name?.trim().toLowerCase();
+  const choose = (candidates, allowWebsiteFallback) => {
+    const owned = candidates.filter(row => row.organization_id === organizationId);
+    const choices = owned.length || !allowWebsiteFallback ? owned : candidates;
+    if (choices.length === 1) return choices[0];
+    const named = choices.filter(row => normalizeName(row.name) === normalizeName(organization.name));
+    return named.length === 1 ? named[0] : undefined;
+  };
+  // Website targets may include touring acts and venues. The organization's own
+  // registry entries take precedence over those website associations.
+  const allowWebsiteFallback = ![...directory.venues, ...directory.artists].some(row => row.organization_id === organizationId);
+  return {
+    venue: choose(associatedVenues(directory, organizationId)
+      .filter(row => ['active', 'unknown'].includes(row.activity_status)), allowWebsiteFallback),
+    artist: choose(associatedArtists(directory, organizationId), allowWebsiteFallback),
+  };
 }
 
 export function eligibleTours(directory, draft) {
@@ -146,11 +195,12 @@ export function sameEventSnapshot(before, after) {
   return JSON.stringify(ordered(before), canonical) === JSON.stringify(ordered(after), canonical);
 }
 
-export function validateEventDraft(draft, snapshot) {
+export function validateEventDraft(draft, snapshot, { incomplete = false, submission = false } = {}) {
   const event = draft.event;
-  if (!normalize(event.name)) return ['details', 'Enter an event name.'];
-  if (event.slug && !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(event.slug)) return ['publishing', 'Use lowercase letters, digits and hyphens in the event URL slug.'];
-  if (!event.slug && !eventSlug([event.name, event.event_date].filter(Boolean).join(' '))) return ['publishing', 'Enter a URL slug using lowercase letters, digits and hyphens.'];
+  if (!incomplete && !normalize(event.name)) return ['details', 'Enter an event name.'];
+  if (submission && !incomplete && !event.event_date) return ['details', 'Enter the show date before submitting.'];
+  if (!submission && event.slug && !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(event.slug)) return ['publishing', 'Use lowercase letters, digits and hyphens in the event URL slug.'];
+  if (!submission && !event.slug && !eventSlug([event.name, event.event_date].filter(Boolean).join(' '))) return ['publishing', 'Enter a URL slug using lowercase letters, digits and hyphens.'];
   if (event.end_date && event.event_date && event.end_date < event.event_date) return ['details', 'End date must be on or after the event date.'];
   if (event.timezone && event.timezone !== snapshot?.event.timezone) {
     try { new Intl.DateTimeFormat('en', { timeZone: event.timezone }); }
@@ -161,8 +211,8 @@ export function validateEventDraft(draft, snapshot) {
   }
   const previousTickets = new Map((snapshot?.tickets || []).map(ticket => [ticket.id, ticket.url]));
   if (draft.tickets.some(ticket => (!previousTickets.has(ticket.id) || previousTickets.get(ticket.id) !== ticket.url)
-      && !httpUrl(ticket.url))) return ['tickets', 'Enter a valid HTTP or HTTPS URL for each new or changed ticket link.'];
-  const ticketKeys = draft.tickets.map(ticket => JSON.stringify([normalize(ticket.url), ticket.ticket_type]));
+      && (!incomplete || ticket.url) && !httpUrl(ticket.url))) return ['tickets', 'Enter a valid HTTP or HTTPS URL for each new or changed ticket link.'];
+  const ticketKeys = draft.tickets.filter(ticket => ticket.url).map(ticket => JSON.stringify([normalize(ticket.url), ticket.ticket_type]));
   if (new Set(ticketKeys).size !== ticketKeys.length) return ['tickets', 'Use each ticket URL and ticket type combination once.'];
   const prices = [event.advance_price, event.door_price, ...draft.tickets.map(ticket => ticket.price)];
   if (prices.some(price => price != null && (!Number.isFinite(Number(price)) || Number(price) < 0))) return ['tickets', 'Enter non-negative ticket prices.'];

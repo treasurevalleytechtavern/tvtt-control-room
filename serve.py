@@ -51,6 +51,8 @@ PUBLIC_FILES = {
     "/record-fields.mjs",
     "/event-draft.mjs",
     "/event-editor.mjs",
+    "/client-workspace.mjs",
+    "/directory-profiles.mjs",
     "/vendor/LICENSE",
     "/vendor/supabase.js",
 }

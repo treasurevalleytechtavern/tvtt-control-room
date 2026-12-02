@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="referrer" content="no-referrer">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https:; connect-src 'self' https://*.supabase.co; object-src 'none'; base-uri 'none'; form-action 'none'">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https: blob:; connect-src 'self' https://*.supabase.co; object-src 'none'; base-uri 'none'; form-action 'none'">
     <title>TVTT Control Room</title>
     <link rel="icon" type="image/png" href="./assets/tvtt-circle-logo.png">
     <link rel="stylesheet" href="./styles.css">
@@ -89,29 +89,29 @@
         <p id="client-role" class="badge"></p>
         <p id="client-status" class="error" role="status" hidden></p>
         <p id="client-edit-status" class="save-status" role="status"></p>
-        <form id="contributor-draft" hidden>
-          <h2 id="client-draft-title">Submit an event draft</h2>
-          <fieldset class="event-fields">
-            <label for="contributor-event-name">Event name
-              <input id="contributor-event-name" required maxlength="150">
-            </label>
-            <label for="contributor-event-date">Event date
-              <input id="contributor-event-date" type="date" required>
-            </label>
-            <label class="full-field" for="contributor-event-description">Description (optional)
-              <textarea id="contributor-event-description" rows="3" maxlength="2000"></textarea>
-            </label>
-          </fieldset>
-          <button id="submit-contributor-draft" class="primary" type="submit">Submit for review</button>
-          <button id="cancel-client-edit" type="button" hidden>Cancel</button>
-          <p id="contributor-draft-status" class="save-status" role="status"></p>
-        </form>
+        <section id="client-submissions" aria-labelledby="client-submissions-title" hidden>
+          <div class="actions"><h2 id="client-submissions-title">Submissions</h2>
+            <button class="primary" type="button" data-new-submission>New event</button></div>
+          <p class="save-status" data-submission-status role="status"></p>
+          <div data-submission-list></div>
+          <div class="actions"><button type="button" data-submissions-prev hidden>Previous submissions</button>
+            <button type="button" data-submissions-next hidden>More submissions</button></div>
+        </section>
         <section id="client-events" aria-labelledby="client-events-title">
-          <h2 id="client-events-title">Recent events</h2>
+          <h2 id="client-events-title">Upcoming and past events</h2>
           <p id="client-events-status" class="count" role="status"></p>
           <div id="client-event-list"></div>
           <button id="load-more-client-events" type="button" hidden>Load more events</button>
         </section>
+        <details id="client-artwork" hidden><summary>Organization artwork</summary><div data-artwork-list></div></details>
+        <details id="client-members" hidden><summary>Organization members</summary>
+          <div data-member-list></div>
+          <form class="actions" data-add-client-member>
+            <label>Existing account ID <input name="user" size="36" required autocomplete="off"></label>
+            <label>Role <select name="role"><option value="contributor">Contributor</option><option value="editor">Editor</option><option value="viewer">Viewer</option></select></label>
+            <button type="submit">Add member</button><span role="status"></span>
+          </form>
+        </details>
         <section id="client-editor-work" aria-labelledby="client-editor-work-title" hidden>
           <h2 id="client-editor-work-title">Upcoming review tasks</h2>
           <p id="client-editor-work-status" class="count" role="status"></p>
@@ -126,6 +126,7 @@
           <button id="add-client-organization" class="record-link" type="button">Add new organization</button>
           <nav id="navigation" aria-label="Control Room">
             <button type="button" data-screen="dashboard">Dashboard</button>
+            <button type="button" data-screen="submissions">Submissions</button>
             <button type="button" data-screen="events">Events</button>
             <button type="button" data-screen="publishing">Publishing</button>
             <button type="button" data-screen="websites">Websites</button>
@@ -164,6 +165,14 @@
             <label id="inactive-sites-label" class="checkbox" hidden><input id="include-inactive-sites" type="checkbox"> Include inactive sites</label>
           </div>
           <div id="results"></div>
+          <section id="admin-submissions" class="client-submissions" aria-label="Client submissions" hidden>
+            <div class="actions"><label>Client for new submission <select data-admin-submission-organization></select></label>
+              <button type="button" class="primary" data-new-submission>New client submission</button></div>
+            <p class="save-status" data-submission-status role="status"></p>
+            <div data-submission-list></div>
+            <div class="actions"><button type="button" data-submissions-prev hidden>Previous submissions</button>
+              <button type="button" data-submissions-next hidden>More submissions</button></div>
+          </section>
           <div id="records" hidden></div>
           <section id="access-management" aria-label="Authorized users" hidden>
             <p id="access-directory-status" class="count" role="status"></p>
@@ -280,18 +289,28 @@
       </form>
     </dialog>
     <dialog id="publish-client-show" aria-labelledby="publish-client-show-title">
-      <header><h2 id="publish-client-show-title">Publish show</h2></header>
-      <form id="publish-client-show-form" class="display-name-form">
-        <p id="publish-client-show-name"></p>
-        <label for="client-publish-website">Website</label>
-        <select id="client-publish-website" required></select>
-        <p>This makes the show public on the selected website.</p>
-        <p id="publish-client-show-error" class="error" role="status"></p>
+      <header><h2 id="publish-client-show-title">Approve event</h2></header>
+      <form class="display-name-form">
+        <label>Website <select name="website"></select></label>
+        <fieldset class="event-fields">
+          <legend>Optional publication schedule in <span data-publish-zone></span></legend>
+          <label>Date <input name="date" type="date"></label>
+          <label>Time <input name="time" type="time"></label>
+        </fieldset>
+        <p role="status" aria-live="polite"></p>
         <div class="actions">
-          <button id="cancel-client-publish" type="button">Cancel</button>
-          <button id="submit-client-publish" class="primary" type="submit">Publish now</button>
+          <button data-close-review type="button">Close</button>
+          <button class="primary" type="submit">Approve changes</button>
         </div>
       </form>
+    </dialog>
+    <dialog id="client-event-details" aria-labelledby="client-event-details-title">
+      <header><h2 id="client-event-details-title">Event details</h2><button type="button" data-close-client-event>Close</button></header>
+      <div class="related-record-body" data-client-event-body></div>
+    </dialog>
+    <dialog id="directory-profile" aria-labelledby="directory-profile-title">
+      <header><h2 id="directory-profile-title">Directory profile</h2><button type="button" data-close-profile>Close</button></header>
+      <div class="related-record-body" data-profile-body></div>
     </dialog>
     <dialog id="artist-events" aria-labelledby="artist-events-title">
       <header><h2 id="artist-events-title">Artist events</h2><button id="close-artist-events" type="button" autofocus>Close</button></header>
@@ -325,6 +344,7 @@
           <div class="actions">
             <button type="button" data-editor-close>Cancel</button>
             <button type="submit" class="primary">Save event</button>
+            <button type="submit" class="primary" data-submit-review hidden>Submit for review</button>
           </div>
         </footer>
       </form>
