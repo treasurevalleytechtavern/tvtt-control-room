@@ -20,7 +20,7 @@ Set the Pages publishing source to **GitHub Actions**. Add `TVTT_SUPABASE_URL` a
 
 ## Configure the hosting origin
 
-- Configure the static host for `app.treasurevalleytechtavern.com` with HTTPS and an HTTP-to-HTTPS redirect. Serve `.mjs` as JavaScript and `.json` as JSON. Where supported, disable caching for HTML entry pages and `config.json`. The static build fingerprints scripts and styles for all four pages.
+- Configure the static host for `app.treasurevalleytechtavern.com` with HTTPS and an HTTP-to-HTTPS redirect. Serve `.mjs` as JavaScript and `.json` as JSON. Where supported, disable caching for HTML entry pages and `config.json`. The static build fingerprints scripts and styles for all entry pages.
 - Configure the host to send `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and a Content Security Policy with `frame-ancestors 'none'`. Preserve the existing HTML policy for scripts, styles, images and Supabase requests. Enable HSTS for this host after verifying HTTPS.
 - Configure invitation-only email/password access, the Auth Site URL, and exact recovery redirects using the [account onboarding guide](AUTHENTICATION.md). Review and test the branded templates and Resend link settings before enabling them for production.
 

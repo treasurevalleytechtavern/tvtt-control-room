@@ -1,4 +1,5 @@
 import { connect } from './core.mjs';
+import { readEmailLink, passwordPolicyMessage } from './auth-flow.mjs';
 
 const flow = document.body.dataset.authFlow;
 const form = document.getElementById('auth-form');
@@ -57,23 +58,9 @@ function returnToRecoveryRequest(reportUnusableLink = false) {
   location.replace(new URL('forgot-password/', home));
 }
 
-function readTokenHash() {
-  const fragment = new URLSearchParams(location.hash.slice(1));
-  if (location.hash || location.search) history.replaceState(null, '', location.pathname);
-  const tokens = fragment.getAll('token_hash');
-  const types = fragment.getAll('type');
-  return types.length === 1 && types[0] === flow && tokens.length === 1 &&
-    /^[A-Za-z0-9_-]{32,256}$/.test(tokens[0]) ? tokens[0] : null;
-}
-
 function passwordError(error) {
-  if (error.code === 'same_password') return 'Choose a password different from your previous password.';
-  if (error.code === 'weak_password') {
-    if (error.reasons?.includes('pwned')) return 'This password appears in a known breach. Choose a different password.';
-    if (error.reasons?.includes('length')) return 'Choose a longer password.';
-    if (error.reasons?.includes('characters')) return 'Try a password with uppercase and lowercase letters, numbers, and symbols.';
-    return 'This password doesn’t meet the account requirements. Try a stronger password.';
-  }
+  const policy = passwordPolicyMessage(error);
+  if (policy) return policy;
   if (['current_password_required', 'current_password_mismatch', 'insufficient_aal',
     'reauthentication_needed', 'reauthentication_not_valid'].includes(error.code)) {
     return 'TVTT Core requires additional verification to set this password. Contact Cambria for help.';
@@ -82,7 +69,7 @@ function passwordError(error) {
 }
 
 function startPasswordSetup() {
-  let tokenHash = readTokenHash();
+  let tokenHash = readEmailLink([flow])?.tokenHash;
   const recovery = flow === 'recovery';
   const help = document.getElementById('auth-help');
   const fields = form.querySelector('fieldset');

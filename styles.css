@@ -98,6 +98,7 @@ a { color: var(--cyan); }
 }
 .account-identity, .account-admin { display: flex; align-items: center; justify-content: space-between; gap: .65rem; }
 .account-identity strong { display: block; overflow-wrap: anywhere; }
+.account-actions { display: flex; align-items: center; gap: .35rem; flex: none; }
 .account-admin { margin-top: .6rem; }
 .account-access { border-top: 1px solid var(--line); margin-top: .7rem; padding-top: .55rem; }
 .account-access h3 { font-size: .9rem; }
@@ -176,6 +177,16 @@ td:first-child { min-width: 9rem; }
 #access-directory .access-row-status { min-width: 8rem; }
 #access-directory [data-edit-display-name] { margin-top: .3rem; }
 #edit-display-name, #publish-client-show { width: min(28rem, calc(100% - 1rem)); }
+#my-account { width: min(35rem, calc(100% - 1rem)); }
+#my-account > header { justify-content: space-between; }
+.my-account-body { overflow: auto; padding: 1rem; overflow-wrap: anywhere; }
+.my-account-body > * + * { border-top: 1px solid var(--line); margin-top: 1rem; padding-top: .8rem; }
+.my-account-body form, .my-account-field { display: grid; gap: .4rem; }
+.my-account-body section form { margin-top: .7rem; }
+.my-account-body :is(input, button) { min-width: 0; }
+.my-account-body form button { justify-self: start; }
+#my-account-memberships:empty { display: none; }
+#my-account-memberships { list-style: none; padding: 0; margin: .4rem 0 0; }
 .display-name-form { display: grid; gap: .55rem; padding: 1rem; overflow-wrap: anywhere; }
 .display-name-form input { min-width: 0; }
 .display-name-form .actions { justify-content: flex-end; }
@@ -194,6 +205,8 @@ td:first-child { min-width: 9rem; }
 .gate form { display: grid; gap: .4rem; margin-top: 1rem; }
 .gate form label { margin-top: .4rem; }
 .gate button { margin-top: .6rem; justify-self: start; }
+#confirm-magic-sign-in { flex-wrap: wrap; gap: .35rem; }
+.magic-link-notice { margin: 0; padding: .65rem clamp(.75rem, 2.5vw, 2rem); color: var(--muted); background: var(--panel); border-bottom: 1px solid var(--line); }
 .auth-link { display: inline-block; margin-top: .6rem; }
 [data-auth-flow] .gate { margin-block: clamp(2rem, 8vh, 6rem); }
 [data-auth-flow] .site-footer { position: static; }

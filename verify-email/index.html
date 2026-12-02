@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' https://*.supabase.co; object-src 'none'; base-uri 'none'; form-action 'none'">
+    <title>Confirm your email change | TVTT Control Room</title>
+    <link rel="icon" type="image/png" href="../assets/tvtt-circle-logo.png">
+    <link rel="stylesheet" href="../styles.css">
+  </head>
+  <body data-auth-flow="verify">
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="topbar">
+      <div class="brand">
+        <img src="../assets/tvtt-circle-logo.png" width="56" height="56" alt="">
+        <div><span>Treasure Valley Tech Tavern</span><strong>Control Room</strong></div>
+      </div>
+    </header>
+    <main id="main" tabindex="-1">
+      <section class="gate" aria-labelledby="gate-title">
+        <div class="gate-intro"><h1 id="gate-title">Control <span>Room</span></h1></div>
+        <div class="gate-card auth-card">
+          <h2>Confirm your email change</h2>
+          <p id="verify-status" role="status"></p>
+          <div><button id="verify-email-link" class="primary" type="button" hidden>Confirm email change</button></div>
+          <a class="auth-link" href="../">Back to Control Room</a>
+          <noscript><p>Enable JavaScript and reopen the link from your email.</p></noscript>
+        </div>
+      </section>
+    </main>
+    <footer class="site-footer">
+      <p>Powered by <strong>Treasure Valley Tech Tavern</strong></p>
+      <p><a href="mailto:help@treasurevalleytechtavern.com">Contact the Tech Crew</a>.</p>
+    </footer>
+    <script defer src="../vendor/supabase.js"></script>
+    <script type="module" src="../verify-email.mjs"></script>
+  </body>
+</html>

@@ -23,7 +23,12 @@ SDK_ARCHIVE = (
     "https://registry.npmjs.org/@supabase/supabase-js/-/"
     f"supabase-js-{SDK_VERSION}.tgz"
 )
-AUTH_ROUTES = ("/forgot-password/", "/reset-password/", "/accept-invite/")
+AUTH_ROUTES = {
+    "/forgot-password/": "auth-pages.mjs",
+    "/reset-password/": "auth-pages.mjs",
+    "/accept-invite/": "auth-pages.mjs",
+    "/verify-email/": "verify-email.mjs",
+}
 PUBLIC_FILES = {
     "/index.html",
     *(f"{route}index.html" for route in AUTH_ROUTES),
@@ -35,6 +40,9 @@ PUBLIC_FILES = {
     "/app.mjs",
     "/start-app.js",
     "/auth-pages.mjs",
+    "/auth-flow.mjs",
+    "/verify-email.mjs",
+    "/my-account.mjs",
     "/core.mjs",
     "/domain.mjs",
     "/records.mjs",
@@ -118,7 +126,7 @@ def build_static():
     for route in ("/", *AUTH_ROUTES):
         index_path = output / (route.lstrip("/") + "index.html")
         index = index_path.read_text(encoding="utf-8")
-        prefix, entries = ("./", ("app.mjs", "start-app.js")) if route == "/" else ("../", ("auth-pages.mjs",))
+        prefix, entries = ("./", ("app.mjs", "start-app.js")) if route == "/" else ("../", (AUTH_ROUTES[route],))
         for filename in ("styles.css", *entries):
             versioned_name = version_asset(filename)
             index = index.replace(f'"{prefix}{filename}"', f'"{prefix}{versioned_name}"')

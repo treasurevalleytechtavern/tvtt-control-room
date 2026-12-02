@@ -4,6 +4,8 @@ import { buildWorkspace, inClientScope, dashboard, isHistoricalRecord, eventGenr
 import { createRecordsWorkspace } from './records.mjs';
 import { createEventEditor } from './event-editor.mjs';
 import { recordTypes } from './record-fields.mjs';
+import { createMyAccount } from './my-account.mjs';
+import { readEmailLink } from './auth-flow.mjs';
 
 const $ = id => document.getElementById(id);
 const escapes = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -13,6 +15,11 @@ const text = value => escape(value || '—');
 const time = value => value?.slice(0, 5);
 const tableLimit = 50;
 const clientEventPageSize = 10;
+const hasMagicLink = () => new URLSearchParams(location.hash.slice(1)).getAll('type').includes('magiclink');
+let magicSignIn = hasMagicLink() ? readEmailLink(['magiclink']) : undefined;
+window.addEventListener('hashchange', () => {
+  if (hasMagicLink()) location.reload();
+});
 let accountCompletion;
 try {
   const completedFlow = sessionStorage.getItem('tvtt-control-room-account-completion');
@@ -38,6 +45,11 @@ const state = {
   clientEvents: [], clientEventRequest: null, clientEdit: null,
   clientEditorWork: null, clientPublish: null,
 };
+const myAccount = createMyAccount($('my-account'), user => {
+  if (state.user?.id !== user?.id) return;
+  state.user = user;
+  renderAccount();
+}, () => $('account-summary').focus());
 const records = createRecordsWorkspace($('records'), {
   getScope: () => state.scope,
   getClient: () => state.platformAdmin && state.client,
@@ -522,8 +534,10 @@ function authScreen(message, { form = false, retry = false, error = false, accou
   $('access-heading').textContent = heading ?? (account ? 'Checking your access' : 'Sign in to Control Room');
   $('account').hidden = !account;
   $('user-login').hidden = Boolean(state.user);
-  $('sign-in').hidden = !form;
-  $('forgot-password-link').hidden = account;
+  const confirmMagic = form && Boolean(magicSignIn);
+  $('confirm-magic-sign-in').hidden = !confirmMagic;
+  $('sign-in').hidden = !form || confirmMagic;
+  $('forgot-password-link').hidden = account || confirmMagic;
   $('retry-auth').hidden = !retry;
   $('auth-status').textContent = message;
   $('auth-status').classList.toggle('error', error);
@@ -532,6 +546,11 @@ function authScreen(message, { form = false, retry = false, error = false, accou
 
 async function applySession(session, force = false) {
   const user = session?.user || null;
+  if (user && magicSignIn) {
+    $('magic-link-notice').hidden = magicSignIn.session?.user?.id === user.id;
+    magicSignIn = undefined;
+  }
+  if (state.user?.id !== user?.id) myAccount.close();
   if (!force && state.user && state.user.id === user?.id && state.platformAdmin) {
     state.user = user;
     renderAccount();
@@ -544,7 +563,10 @@ async function applySession(session, force = false) {
   state.user = user;
   state.platformAdmin = false;
   if (!user) {
-    authScreen(accountCompletion ?? 'Use your existing TVTT Core account.', { form: true });
+    $('magic-link-notice').hidden = true;
+    if (magicSignIn) authScreen('Only continue if you requested this sign-in email.', { form: true });
+    else if (magicSignIn === null) authScreen('This sign-in link is incomplete. Request a new one below.', { form: true, error: true });
+    else authScreen(accountCompletion ?? 'Use your existing TVTT Core account.', { form: true });
     return;
   }
   accountCompletion = undefined;
@@ -1935,25 +1957,106 @@ window.addEventListener('beforeunload', event => {
 
 $('sign-in').addEventListener('submit', async event => {
   event.preventDefault();
-  const button = event.currentTarget.querySelector('button');
-  button.disabled = true;
-  $('auth-status').textContent = 'Signing in…';
+  const [signInButton, magicButton] = event.currentTarget.querySelectorAll('button');
+  const magic = event.submitter === magicButton;
+  const email = $('email');
+  if (!state.client || state.user || signInButton.disabled || !email.reportValidity()) return;
+  signInButton.disabled = magicButton.disabled = true;
+  $('auth-status').textContent = magic ? 'Requesting a sign-in link…' : 'Signing in…';
   $('auth-status').classList.remove('error');
   try {
+    if (magic) {
+      const { error } = await state.client.auth.signInWithOtp({
+        email: email.value.trim(), options: { shouldCreateUser: false, emailRedirectTo: new URL('./', import.meta.url).href },
+      });
+      if (error?.name === 'AuthRetryableFetchError' && error.status === 0) throw error;
+      // Account, provider, and address-specific throttling errors share the same public reply.
+      if (!state.user) $('auth-status').textContent = 'If this email is registered, look for a sign-in link in your inbox or spam folder.';
+      return;
+    }
     const { error } = await state.client.auth.signInWithPassword({
-      email: $('email').value.trim(), password: $('password').value,
+      email: email.value.trim(), password: $('password').value,
     });
     if (error) throw error;
-    $('email').value = '';
+    email.value = '';
   } catch (error) {
-    const message = error.code === 'invalid_credentials'
+    const message = magic ? 'Could not reach TVTT Core. Check your connection and try again.' : error.code === 'invalid_credentials'
       ? 'Sign-in failed. Check your email and password.'
       : 'Sign-in could not be completed. Try again or check your TVTT Core account.';
-    authScreen(message, { form: true, error: true });
+    if (!state.user) authScreen(message, { form: true, error: true });
   } finally {
     $('password').value = '';
-    button.disabled = false;
+    signInButton.disabled = magicButton.disabled = false;
   }
+});
+
+$('magic-use-password').addEventListener('click', () => {
+  const link = magicSignIn;
+  magicSignIn = undefined;
+  if (link?.session) void link.temporaryAuth.signOut({ scope: 'local' }).catch(() => {});
+  authScreen('Use your existing TVTT Core account.', { form: true });
+  $('email').focus();
+});
+
+$('magic-continue').addEventListener('click', async event => {
+  const link = magicSignIn;
+  const auth = state.client?.auth;
+  const button = event.currentTarget;
+  const cancel = $('magic-use-password');
+  if (!link || !auth || state.user || button.disabled) return;
+  button.disabled = cancel.disabled = true;
+  authScreen('Signing you in…', { form: true });
+  try {
+    const existing = await auth.getSession();
+    if (existing.error) throw existing.error;
+    if (existing.data.session) {
+      await applySession(existing.data.session);
+      return;
+    }
+    if (!link.session) {
+      link.temporaryAuth ??= (await connect({ temporary: true })).client.auth;
+      if (magicSignIn !== link) return;
+      const { data, error } = await link.temporaryAuth.verifyOtp({ type: 'magiclink', token_hash: link.tokenHash });
+      if (magicSignIn !== link) {
+        if (data.session) await link.temporaryAuth.signOut({ scope: 'local' });
+        return;
+      }
+      if (error?.status === 429) {
+        authScreen('Too many attempts. Wait a few minutes and try again.', { form: true, error: true });
+        return;
+      }
+      if (error?.name === 'AuthRetryableFetchError' || error?.status >= 500) throw error;
+      if (error || !data.session?.access_token) {
+        magicSignIn = undefined;
+        authScreen('This sign-in link is invalid, has expired, or has already been used. Request a new one below.', { form: true, error: true });
+        $('email').focus();
+        return;
+      }
+      link.session = data.session;
+      link.tokenHash = null;
+    }
+    const current = await auth.getSession();
+    if (current.error) throw current.error;
+    if (current.data.session || magicSignIn !== link) {
+      await link.temporaryAuth.signOut({ scope: 'local' });
+      if (current.data.session) await applySession(current.data.session);
+      return;
+    }
+    const { error } = await auth.setSession({
+      access_token: link.session.access_token, refresh_token: link.session.refresh_token,
+    });
+    if (error) throw error;
+    magicSignIn = undefined;
+  } catch {
+    if (magicSignIn === link) authScreen('Could not sign in with this link. Check your connection and try again.', { form: true, error: true });
+  } finally {
+    button.disabled = cancel.disabled = false;
+  }
+});
+
+$('open-my-account').addEventListener('click', () => {
+  $('account').open = false;
+  myAccount.open(state.client, state.user);
 });
 
 $('sign-out').addEventListener('click', async event => {

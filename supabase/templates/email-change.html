@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Confirm your email change | TVTT Control Room</title>
+  </head>
+  <body style="margin:0;background:#0b1012;color:#f4f6f7;font-family:'Trebuchet MS',Arial,sans-serif;">
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#0b1012;">
+      <tr><td align="center" style="padding:24px 12px;">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:540px;background:#151e21;border:1px solid #367278;border-radius:8px;">
+          <tr><td style="padding:28px 24px;line-height:1.55;color:#f4f6f7;">
+            <img src="https://app.treasurevalleytechtavern.com/assets/tvtt-circle-logo.png" width="56" height="56" alt="" style="display:block;border:0;">
+            <p style="margin:12px 0 0;color:#63e0e5;font-size:14px;font-weight:bold;">Treasure Valley Tech Tavern</p>
+            <h1 style="margin:4px 0 16px;font-size:26px;line-height:1.2;">Confirm your email change</h1>
+            <p style="margin:0 0 20px;">Confirm the request to use {{ .NewEmail }} for signing in to Control Room. If you receive confirmation emails at both your current and new address, follow the link in each email.</p>
+            <p style="margin:0 0 20px;"><a href="https://app.treasurevalleytechtavern.com/verify-email/#type=email_change&amp;token_hash={{ .TokenHash }}" style="display:inline-block;padding:12px 18px;background:#63e0e5;color:#001214;border-radius:6px;font-weight:bold;text-decoration:none;">Confirm email change</a></p>
+            <p style="margin:0 0 12px;color:#b4c3c6;">This link expires and can be used once. Keep it private.</p>
+            <p style="margin:0;color:#b4c3c6;">If you didn’t request this change, ignore this email and contact the Tech Crew at help@treasurevalleytechtavern.com.</p>
+          </td></tr>
+        </table>
+      </td></tr>
+    </table>
+  </body>
+</html>

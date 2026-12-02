@@ -26,7 +26,10 @@
           <section class="account-panel" aria-label="Account and organization access">
             <div class="account-identity">
               <div><span class="count">Signed-in account</span><strong id="account-email"></strong></div>
-              <button id="sign-out" type="button">Sign out</button>
+              <div class="account-actions">
+                <button id="open-my-account" type="button">My Account</button>
+                <button id="sign-out" type="button">Sign out</button>
+              </div>
             </div>
             <div id="account-admin" class="account-admin">
               <span class="count">Administrator status</span>
@@ -50,6 +53,7 @@
     </header>
 
     <main id="main" tabindex="-1">
+      <p id="magic-link-notice" class="magic-link-notice" role="status" hidden>You’re already signed in. To sign in to a different account, sign out and reopen the link from your email.</p>
       <section id="gate" class="gate" aria-labelledby="gate-title">
         <div class="gate-intro">
           <h1 id="gate-title">Control <span>Room</span></h1>
@@ -58,12 +62,17 @@
         <div class="gate-card">
           <h2 id="access-heading">Sign in to Control Room</h2>
           <p id="auth-status" role="status" aria-live="polite">Connecting to TVTT Core…</p>
+          <div id="confirm-magic-sign-in" class="actions" hidden>
+            <button id="magic-continue" class="primary" type="button">Continue to sign in</button>
+            <button id="magic-use-password" type="button">Use a password instead</button>
+          </div>
           <form id="sign-in" hidden>
             <label for="email">Email</label>
             <input id="email" name="email" type="email" autocomplete="username" required>
             <label for="password">Password</label>
             <input id="password" name="password" type="password" autocomplete="current-password" required>
             <button class="primary" type="submit">Sign in</button>
+            <button id="send-magic-link" type="submit" formnovalidate>Email me a sign-in link</button>
           </form>
           <a id="forgot-password-link" class="auth-link" href="./forgot-password/">Forgot your password?</a>
           <button id="retry-auth" type="button" hidden>Check again</button>
@@ -206,6 +215,55 @@
       <p>Powered by <strong>Treasure Valley Tech Tavern</strong></p>
       <p>Issues? Please contact <a href="mailto:cambria@treasurevalleytechtavern.com">Cambria</a>.</p>
     </footer>
+
+    <dialog id="my-account" aria-labelledby="my-account-title">
+      <header><h2 id="my-account-title">My Account</h2><button id="close-my-account" type="button" autofocus>Close</button></header>
+      <div class="my-account-body">
+        <form id="my-account-profile" aria-label="Display name">
+          <label for="my-account-name">Display name</label>
+          <input id="my-account-name" name="name" maxlength="100" autocomplete="name" disabled>
+          <button type="submit" disabled>Save display name</button>
+          <p id="my-account-name-status" role="status"></p>
+        </form>
+        <section aria-labelledby="my-account-email-title">
+          <h3 id="my-account-email-title">Email address</h3>
+          <dl><dt>Current email</dt><dd id="my-account-email"></dd></dl>
+          <p id="my-account-pending-email" hidden></p>
+          <form id="my-account-change-email" aria-label="Change email address">
+            <label for="my-account-new-email">New email address</label>
+            <input id="my-account-new-email" name="email" type="email" autocomplete="email" required>
+            <button type="submit">Send confirmation emails</button>
+            <p id="my-account-email-status" role="status"></p>
+          </form>
+        </section>
+        <section aria-labelledby="my-account-password-title">
+          <h3 id="my-account-password-title">Change password</h3>
+          <form id="my-account-change-password" aria-label="Change password">
+            <div class="my-account-field" id="my-account-current-fields" hidden>
+              <label id="my-account-current-label" for="my-account-current-password">Current password</label>
+              <input id="my-account-current-password" name="current-password" type="password" autocomplete="current-password">
+            </div>
+            <label for="my-account-new-password">New password</label>
+            <input id="my-account-new-password" name="new-password" type="password" autocomplete="new-password" required>
+            <label for="my-account-confirm-password">Confirm new password</label>
+            <input id="my-account-confirm-password" name="confirm-password" type="password" autocomplete="new-password" required>
+            <div class="my-account-field" id="my-account-code-fields" hidden>
+              <button id="my-account-send-code" type="button">Email me a verification code</button>
+              <label for="my-account-code">Verification code</label>
+              <input id="my-account-code" name="verification-code" inputmode="numeric" pattern="[0-9]+" autocomplete="one-time-code">
+            </div>
+            <button type="submit">Save password</button>
+            <p id="my-account-password-status" role="status"></p>
+          </form>
+        </section>
+        <section aria-labelledby="my-account-memberships-title">
+          <h3 id="my-account-memberships-title">Assigned organizations</h3>
+          <p id="my-account-memberships-status" role="status"></p>
+          <ul id="my-account-memberships"></ul>
+        </section>
+        <p>Need help? <a href="mailto:help@treasurevalleytechtavern.com">Contact the Tech Crew</a>.</p>
+      </div>
+    </dialog>
 
     <dialog id="edit-display-name" aria-labelledby="edit-display-name-title">
       <header><h2 id="edit-display-name-title">Edit display name</h2></header>

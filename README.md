@@ -24,6 +24,8 @@ The app sends Auth and administrator-authorized record requests to TVTT Core and
 
 Issue invitations from the TVTT Core Supabase dashboard. New users can accept the invitation, set a password, and sign in from the Control Room homepage. Use **Forgot your password?** on the homepage to request a reset. See the [account onboarding guide](AUTHENTICATION.md) for email templates, dashboard settings, and release checks.
 
+Existing users can request **Email me a sign-in link** from the homepage. Open **My Account** from the signed-in header menu to update personal account details and view assigned memberships. See the [My Account and passwordless sign-in setup](AUTHENTICATION.md#my-account-and-passwordless-sign-in) for the required migration and templates.
+
 ## Use it from another computer
 
 Someone with access to the GitHub repository can clone it or download the source ZIP, configure the project URL and publishable key, and run a local copy. Each person signs in with their own TVTT Core account. The operations workspace requires platform administrator access. An organization landing page requires an active membership in an active organization.
