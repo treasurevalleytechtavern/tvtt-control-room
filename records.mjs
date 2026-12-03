@@ -5,6 +5,7 @@ import { nextSort, sortHeader, sortTableRows } from './table-sort.mjs';
 import { httpUrl, label } from './domain.mjs';
 import { detachRecordRelationship, relationshipKeys } from './core.mjs';
 import { mountVenueImagery } from './venue-imagery.mjs';
+import { assetPreviewPanel, mountAssetPreview } from './media-preview.mjs';
 
 const related = {
   events: ['event_artists', 'ticket_links', 'event_genres', 'event_promoters', 'event_tours',
@@ -338,6 +339,7 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
       ${lifecycle.map(([title,key,value]) => `<button type="button" data-record-action="status"
         data-record-key="${escape(identity(meta, row))}" data-field="${key}" data-value="${value}">${title}</button>`).join('')}
       </div><p id="record-feedback" class="save-status" role="status">${escape(message)}</p>
+      ${table === 'assets' ? assetPreviewPanel() : ''}
       ${related[table] ? `<div class="record-related" aria-label="Related records">${related[table].map(key =>
         `<button type="button" data-record-action="related" data-related="${key}" data-record-key="${escape(identity(meta, row))}">${escape(recordTypes[key].label)}</button>`).join('')}</div>` : ''}
       ${table === 'venues' ? imagerySection() : ''}
@@ -346,6 +348,7 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
         </details>` : ''}
       <dl>${fields.map(field => `<dt>${escape(titleFor(field.key))}</dt><dd>${escape(showValue(field, row[field.key]))}</dd>`).join('')}</dl>`;
     if (table === 'venues') bindVenueImagery(row);
+    if (table === 'assets') mountAssetPreview(root.querySelector('[data-media-file]'), getClient(), row, assetOrigin(row));
     const directory = root.querySelector('[data-registry-directory]');
     directory?.addEventListener('toggle', () => {
       if (!directory.open || directory.dataset.loaded) return;
@@ -441,6 +444,7 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
     const recordLabel = escape(entryPoint.label || 'record');
     root.querySelector('#records-content').innerHTML = `<h2>${original ? 'Edit' : duplicate ? 'Duplicate' : 'New'} ${recordLabel}</h2>
       ${duplicate ? '<p>Copies create a new record. Related records are added separately.</p>' : ''}
+      ${table === 'assets' && original ? assetPreviewPanel() : ''}
       ${table === 'events' || table === 'event_publications' ? '<p>Approval and timing can affect what is visible on websites. New records start private or in draft by default.</p>' : ''}
       ${fields.some(field => field.type === 'datetime') ? `<p class="count">Date and time inputs use ${escape(localZone)}.</p>` : ''}
       <form id="record-form">${sections.map(section => {
@@ -460,6 +464,9 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
         <p id="record-feedback" class="save-status" role="status"></p>
       </form>${table === 'venues' ? original ? imagerySection() : '<p class="count">Save the venue to add imagery.</p>' : ''}`;
     if (table === 'venues' && original) bindVenueImagery(original);
+    if (table === 'assets' && original) {
+      mountAssetPreview(root.querySelector('[data-media-file]'), getClient(), original, assetOrigin(original));
+    }
     const form = root.querySelector('form');
     for (const field of fields.filter(field => field.type === 'relation')) {
       const search = form.querySelector(`[data-relation-search="${field.key}"]`);

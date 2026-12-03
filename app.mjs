@@ -1,8 +1,9 @@
 import { connect, isAdministrator, readWorkspace, readAccountMemberships, saveTicketLink, attachEventAsset,
   supportsRelationshipDetach, detachRecordRelationship, relationshipKeys, registerPrivateAsset, assetStoragePreview,
-  eventUploadExtensions } from './core.mjs';
+  eventUploadExtensions, mediaPublicUrl, saveMediaRelease, saveMediaStatus } from './core.mjs';
 import { imageUploadDetails, prepareImageUpload } from './image-upload.mjs';
-import { buildWorkspace, inClientScope, dashboard, isHistoricalRecord, eventGenreIds, label, clock, httpUrl, assetImageCandidates, assetLinkUrl, byDate } from './domain.mjs';
+import { buildWorkspace, inClientScope, dashboard, isHistoricalRecord, eventGenreIds, label, clock, httpUrl, assetImageCandidates, byDate } from './domain.mjs';
+import { assetPreviewPanel, loadMediaThumbnails, mediaThumbnail, mountAssetPreview } from './media-preview.mjs';
 import { createRecordsWorkspace } from './records.mjs';
 import { createClientWorkspace } from './client-workspace.mjs';
 import { createClientEventDetails, createDirectoryProfiles, directoryLink } from './directory-profiles.mjs';
@@ -20,6 +21,7 @@ const join = (...values) => values.filter(Boolean).join(' · ');
 const text = value => escape(value || '—');
 const time = value => value?.slice(0, 5);
 const tableLimit = 50;
+let stopMediaThumbnails;
 const clientEventPageSize = 10;
 const hasMagicLink = () => new URLSearchParams(location.hash.slice(1)).getAll('type').includes('magiclink');
 let magicSignIn = hasMagicLink() ? readEmailLink(['magiclink']) : undefined;
@@ -37,6 +39,7 @@ try {
 }
 const datedScreens = { events: 'events', publishing: 'event_publications', media: 'assets', tours: 'tours', tasks: 'tasks' };
 const relatedRecordEditors = new Map();
+const pendingMediaChanges = new Map();
 const state = {
   client: null, user: null, platformAdmin: false, generation: 0, request: null, data: null,
   administratorStatus: 'checking', memberships: null, clientOrganizations: null, organizationAccessFailed: false,
@@ -142,7 +145,7 @@ const screenInfo = {
   events: ['Events', 'Booking status, lineups, tickets, and website destinations.'],
   publishing: ['Publishing', 'Website destinations and approval status for each event.'],
   websites: ['Websites', 'View and manage client websites and publishing settings.'],
-  media: ['Media', 'Promotional assets and street-team download status.'],
+  media: ['Media', 'Review the preview, set Status to Ready, then use Release to publish.'],
   artists: ['Artists', 'Shared artist registry across all clients.'],
   venues: ['Venues', 'Shared venue registry across all clients.'],
   promoters: ['Promoters', 'Shared promoter registry across all clients.'],
@@ -363,6 +366,10 @@ async function archiveClientEvent(organization, button) {
 }
 
 function clearWorkspace() {
+  stopMediaThumbnails?.();
+  stopMediaThumbnails = undefined;
+  pendingMediaChanges.clear();
+  mediaChangeMessage('');
   $('artist-events').close();
   $('artist-events-content').replaceChildren();
   for (const close of relatedRecordEditors.values()) close(true);
@@ -891,6 +898,7 @@ async function refreshData() {
 
 const named = (row, field = 'name') => row[field] || '';
 const field = (title, render, sortValue, compare) => ({ title, render, sortValue, compare });
+const mediaStatuses = recordTypes.assets.fields.find(field => field.key === 'status').choices;
 const tableSortKey = () => state.screen === 'dashboard' ? `dashboard:${state.queue}` : state.screen;
 const eventGenreNames = (scope, id) => eventGenreIds(scope, id)
   .map(genreId => scope.genreById.get(genreId)?.name).filter(Boolean).sort((a, b) => a.localeCompare(b));
@@ -905,6 +913,76 @@ function eventsTable(scope) {
     field('Global approval', row => badge(row.publication_status), row => row.publication_status),
     field('Verification', row => badge(row.verification_status), row => row.verification_status),
   ];
+}
+
+function mediaControl(asset, field, choices) {
+  const description = field === 'status' ? 'Status' : 'Release';
+  const options = choices.map(([value, title, unavailable]) =>
+    `<option value="${escape(value)}" ${value === asset[field] ? 'selected' : ''} ${unavailable ? 'disabled' : ''}>${escape(title)}</option>`);
+  return `<select data-media-change="${field}" data-asset-id="${escape(asset.id)}"
+    aria-label="${description} for ${escape(asset.title)}" ${pendingMediaChanges.has(asset.id) ? 'disabled' : ''}>${options.join('')}</select>`;
+}
+
+function mediaReleaseControl(asset) {
+  const current = asset.publication_status || '';
+  const choices = [[current, label(current)]];
+  if (current === 'published') choices.push(['unpublish', 'Unpublish']);
+  else choices.push(['publish', 'Publish', asset.status !== 'ready']);
+  const publicFile = current === 'published' && (mediaPublicUrl(state.client, asset) ||
+    (!asset.storage_bucket && httpUrl(asset.external_url)));
+  return mediaControl(asset, 'publication_status', choices) +
+    (publicFile ? `<div>${link(publicFile, 'Public URL')}</div>` : '');
+}
+
+function mediaChangeMessage(message, error = false) {
+  const feedback = $('media-change-status');
+  feedback.textContent = message;
+  feedback.classList.toggle('error', error);
+  feedback.hidden = !message || state.screen !== 'media';
+}
+
+async function changeMedia(control) {
+  const field = control.dataset.mediaChange;
+  const value = control.value;
+  const asset = state.data?.assetById.get(control.dataset.assetId);
+  if (!state.platformAdmin || state.screen !== 'media' || !asset || pendingMediaChanges.has(asset.id)) return;
+  control.value = asset[field] || '';
+  const changesStatus = field === 'status';
+  if (changesStatus ? !mediaStatuses.includes(value) || value === asset.status : !['publish', 'unpublish'].includes(value)) return;
+  if (value === 'publish' && !confirm(`Publish “${asset.title}”? Anyone with the file URL can open it. This asset can appear wherever it is already linked and approved for display.`)) return;
+  if (value === 'unpublish' && !confirm(`Unpublish “${asset.title}” from future feeds and exports? Its existing public URL will still work.`)) return;
+  const request = {};
+  pendingMediaChanges.set(asset.id, request);
+  const client = state.client;
+  const table = control.closest('.table-wrap');
+  const scrollLeft = table.scrollLeft;
+  for (const select of control.closest('tr').querySelectorAll('[data-media-change]')) select.disabled = true;
+  mediaChangeMessage(`Saving ${asset.title}…`);
+  try {
+    const saved = changesStatus ? await saveMediaStatus(client, asset, value) : await saveMediaRelease(client, asset, value);
+    if (pendingMediaChanges.get(asset.id) !== request) return;
+    const current = state.data?.assetById.get(asset.id);
+    if (current && current.updated_at === asset.updated_at) Object.assign(current, saved);
+    if (state.request) void refreshData();
+    const message = changesStatus ? `Status set to ${label(saved.status)}.` :
+      value === 'publish' ? 'Published. The public URL is available in Media.' : 'Unpublished. The existing public file URL still works.';
+    mediaChangeMessage(`${asset.title} · ${message}`);
+  } catch (error) {
+    if (pendingMediaChanges.get(asset.id) === request) mediaChangeMessage(error.message || 'The Media change could not be saved.', true);
+  } finally {
+    if (pendingMediaChanges.get(asset.id) === request) {
+      pendingMediaChanges.delete(asset.id);
+      if (state.screen === 'media') {
+        const restoreFocus = document.activeElement === document.body || document.activeElement === control;
+        render();
+        const replacement = $('results').querySelector(`[data-media-change="${field}"][data-asset-id="${CSS.escape(asset.id)}"]`);
+        if (replacement) {
+          replacement.closest('.table-wrap').scrollLeft = scrollLeft;
+          if (restoreFocus) replacement.focus({ preventScroll: true });
+        }
+      }
+    }
+  }
 }
 
 function publishingTable(scope, includeEventDate = false) {
@@ -1000,9 +1078,11 @@ function recordList(scope) {
       rows: scope.assets, name: row => row.title, status: row => row.status,
       search: row => join(row.title, label(row.asset_type), row.promo_need, row.download_scope),
       columns: [
+        field('Preview', mediaThumbnail),
         field('Title', row => `<button type="button" class="record-link" data-view-asset="${escape(row.id)}">${text(row.title)}</button>`, row => row.title),
         field('Type', row => escape(label(row.asset_type)), row => row.asset_type),
-        field('Status', row => badge(row.status), row => row.status), field('Release', row => badge(row.publication_status), row => row.publication_status),
+        field('Status', row => mediaControl(row, 'status', mediaStatuses.map(value => [value, label(value)])), row => row.status),
+        field('Release', mediaReleaseControl, row => row.publication_status),
         field('Street team', row => text(row.include_in_street_team_downloads ? label(row.download_scope || 'included') : '—'), row => row.include_in_street_team_downloads ? row.download_scope || 'included' : null),
         field('Events', row => (scope.eventsByAsset.get(row.id) || []).map(link =>
           eventButton(scope.eventById.get(link.event_id))).join(' · ') || '—', row => scope.eventsByAsset.get(row.id)?.length || 0),
@@ -1122,7 +1202,10 @@ function renderList(scope) {
 }
 
 function render() {
+  stopMediaThumbnails?.();
+  stopMediaThumbnails = undefined;
   const [title, description] = screenInfo[state.screen];
+  $('media-change-status').hidden = state.screen !== 'media' || !$('media-change-status').textContent;
   $('screen-title').textContent = title;
   $('screen-description').textContent = description;
   for (const button of $('navigation').querySelectorAll('button')) {
@@ -1153,6 +1236,9 @@ function render() {
   if (!state.data || managing || managingAccess || reviewing) return;
   const scope = inClientScope(state.data, state.scope);
   $('results').innerHTML = state.screen === 'dashboard' ? renderDashboard(scope) : renderList(scope);
+  if (state.screen === 'media') {
+    stopMediaThumbnails = loadMediaThumbnails($('results'), id => scope.assetById.get(id), state.client, assetBase);
+  }
 }
 
 function detailFields(fields) {
@@ -1385,57 +1471,12 @@ function openAsset(id, returnEvent = null) {
   $('edit-event').hidden = true;
   $('manage-inspected').hidden = !state.platformAdmin;
   $('inspector-title').textContent = asset.title;
-  $('inspector-subtitle').textContent = join(label(asset.asset_type), label(asset.publication_status));
+  $('inspector-subtitle').textContent = join(label(asset.asset_type), label(asset.status), label(asset.publication_status));
   const linked = (state.data.eventsByAsset.get(id) || []).map(row => eventButton(state.data.eventById.get(row.event_id)));
-  const approvedUrl = asset.publication_status === 'published' && asset.status === 'ready'
-    && asset.storage_bucket === 'public-media' && asset.storage_path;
-  const fileAvailable = Boolean(asset.storage_path || asset.external_url || asset.preview_url || asset.download_url);
   $('inspector-content').innerHTML = (returnEvent ? '<button id="back-to-event-media" type="button">Back to event media</button>' : '')
-    + assetCard(asset) +
-    `<div class="actions detail-actions">
-      ${fileAvailable ? '<button id="copy-asset-file" type="button">Copy file link</button>' : ''}
-      ${approvedUrl ? '<button id="copy-public-asset" type="button">Copy approved public URL</button>' : ''}
-      <span id="asset-file-result" role="status"></span>
-    </div>` + detailList('Linked events', linked);
+    + assetPreviewPanel() + detailList('Linked events', linked);
   if (!$('inspector').open) $('inspector').showModal();
-  void loadAssetThumbnails($('inspector-content'));
-}
-
-async function showAssetFile(button, copy = false) {
-  const asset = state.data?.assetById.get(state.inspectedAsset);
-  const result = $('asset-file-result');
-  if (!asset || !result) return;
-  button.disabled = true;
-  try {
-    const url = asset.storage_path ? await assetStoragePreview(state.client, asset)
-      : [asset.external_url, asset.preview_url, asset.download_url].map(value => assetLinkUrl(value, assetBase(asset))).find(Boolean);
-    if (!result.isConnected) return;
-    if (!url) throw new Error('The file is unavailable.');
-    result.innerHTML = link(url, 'Open file');
-    try {
-      await navigator.clipboard.writeText(url);
-      result.insertAdjacentText('afterbegin', `${copy ? 'Public URL' : 'File link'} copied. `);
-    } catch {
-      const manual = document.createElement('input');
-      manual.readOnly = true;
-      manual.value = url;
-      manual.setAttribute('aria-label', 'File link to copy');
-      result.prepend(manual);
-      manual.focus();
-      manual.select();
-      let copied = false;
-      try { copied = document.execCommand('copy'); } catch { /* A selected link remains available. */ }
-      if (copied) {
-        manual.remove();
-        button.focus();
-        result.prepend(`${copy ? 'Public URL' : 'File link'} copied. `);
-      } else result.prepend('Press Ctrl+C to copy. ');
-    }
-  } catch (error) {
-    if (result.isConnected) result.textContent = 'The file link could not be retrieved.';
-  } finally {
-    button.disabled = false;
-  }
+  mountAssetPreview($('inspector-content').querySelector('[data-media-file]'), state.client, asset, assetBase(asset));
 }
 
 function openManagement(table, id, mode, context = null) {
@@ -1661,9 +1702,6 @@ $('inspector-content').addEventListener('click', event => {
     }
   }
   if (button?.dataset.event) openEvent(button.dataset.event);
-  if (button?.id === 'copy-asset-file' || button?.id === 'copy-public-asset') {
-    void showAssetFile(button, button.id === 'copy-public-asset');
-  }
 });
 
 const detachMigrationPath = './supabase/proposals/001_detach_relationship.sql';
@@ -2226,6 +2264,9 @@ $('navigation').addEventListener('click', event => {
   if (state.screen === 'access') void loadAccessDirectory();
   if (state.screen === 'submissions') void clientWorkspace.loadAdmin(state.scope);
   $('screen-title').focus();
+});
+$('results').addEventListener('change', event => {
+  if (event.target.matches('[data-media-change]')) void changeMedia(event.target);
 });
 $('results').addEventListener('click', event => {
   const button = event.target.closest('button');

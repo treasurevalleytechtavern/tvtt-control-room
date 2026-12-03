@@ -46,6 +46,7 @@ PUBLIC_FILES = {
     "/core.mjs",
     "/domain.mjs",
     "/records.mjs",
+    "/media-preview.mjs",
     "/venue-imagery.mjs",
     "/artist-directory.mjs",
     "/profile-template.mjs",

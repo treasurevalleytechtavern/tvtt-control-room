@@ -6,7 +6,7 @@ const queries = {
   venues: ['id,name,city,region,region_name,market,is_local,activity_status,venue_type,address_line_1,timezone,website_url,instagram_url,facebook_url,tiktok_url', 'id'],
   promoters: ['id,name,city,region,promoter_type,directory_status,website_url,instagram_url,facebook_url', 'id'],
   tours: ['id,organization_id,name,start_date,end_date,status,publication_status', 'id'],
-  assets: ['id,organization_id,title,asset_type,status,publication_status,promo_need,include_in_street_team_downloads,download_scope,thumbnail_url,preview_url,external_url,download_url,alt_text,mime_type,storage_bucket,storage_path', 'id'],
+  assets: ['id,organization_id,title,asset_type,status,publication_status,promo_need,include_in_street_team_downloads,download_scope,thumbnail_url,preview_url,external_url,download_url,alt_text,mime_type,storage_bucket,storage_path,updated_at', 'id'],
   tasks: ['id,organization_id,event_id,title,task_type,status,priority,due_at', 'id'],
   event_artists: ['id,event_id,artist_id,role,billing_order,appearance_status,announcement_at', 'id'],
   genres: ['id,name,slug,description,parent_genre_id', 'id'],
@@ -168,10 +168,60 @@ export async function registerPrivateAsset(client, owner, upload) {
   return asset;
 }
 
+async function mediaVersion(client, asset) {
+  if (asset.updated_at) return asset.updated_at;
+  const { data, error } = await client.from('assets').select('status,publication_status,storage_path,updated_at')
+    .eq('id', asset.id).maybeSingle();
+  if (error) throw error;
+  if (data?.updated_at && data.status === asset.status && data.publication_status === asset.publication_status
+    && data.storage_path === asset.storage_path) return data.updated_at;
+  throw new Error('This asset changed. Refresh Media and try again.');
+}
+
+async function mediaMutation(client, name, args) {
+  const { data, error } = await client.rpc(name, args);
+  if (error?.code === 'PGRST202') throw new Error('The TVTT Core Media release migration is required.');
+  if (error) throw error;
+  return data;
+}
+
+export async function saveMediaStatus(client, asset, status) {
+  const version = await mediaVersion(client, asset);
+  return mediaMutation(client, 'set_control_room_media_status', {
+    target_asset: asset.id, expected_version: version, target_status: status,
+  });
+}
+
+export async function saveMediaRelease(client, asset, action) {
+  const version = await mediaVersion(client, asset);
+  const release = action => mediaMutation(client, 'set_control_room_media_release', {
+    target_asset: asset.id, expected_version: version, action,
+  });
+  if (action === 'publish' && asset.storage_bucket === 'private-media') {
+    const plan = await release('prepare');
+    const { error } = await client.storage.from('private-media').copy(
+      plan.private_path, plan.public_path, { destinationBucket: 'public-media' },
+    );
+    // The completion check also handles a retry after a previous copy succeeded.
+    try {
+      return await release(action);
+    } catch (releaseError) {
+      if (error && releaseError.code === '22023') throw new Error('The file could not be copied to public storage. Retry publishing.');
+      throw releaseError;
+    }
+  }
+  return release(action);
+}
+
+export function mediaPublicUrl(client, asset) {
+  return asset.storage_bucket === 'public-media' && asset.storage_path
+    ? client.storage.from('public-media').getPublicUrl(asset.storage_path).data.publicUrl : '';
+}
+
 export async function assetStoragePreview(client, asset) {
   if (!asset.storage_path) return '';
   if (asset.storage_bucket === 'public-media') {
-    return client.storage.from('public-media').getPublicUrl(asset.storage_path).data.publicUrl;
+    return mediaPublicUrl(client, asset);
   }
   if (asset.storage_bucket === 'private-media') {
     const { data, error } = await client.storage.from('private-media').createSignedUrl(asset.storage_path, 300);
