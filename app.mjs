@@ -146,8 +146,8 @@ const screenInfo = {
   publishing: ['Publishing', 'Website destinations and approval status for each event.'],
   websites: ['Websites', 'View and manage client websites and publishing settings.'],
   media: ['Media', 'Review the preview, set Status to Ready, then use Release to publish.'],
-  artists: ['Artists', 'Shared artist registry across all clients.'],
-  venues: ['Venues', 'Shared venue registry across all clients.'],
+  artists: ['Artists', 'Artists owned by active clients appear first.'],
+  venues: ['Venues', 'Venues owned by active clients appear first.'],
   promoters: ['Promoters', 'Shared promoter registry across all clients.'],
   genres: ['Genres', 'Manage shared genres and their parent genres.'],
   tours: ['Tours', 'Tour dates and publication status.'],
@@ -1010,13 +1010,14 @@ const taskFields = [
 const taskFieldsFor = scope => [...taskFields, field('Event', row => eventButton(scope.eventById.get(row.event_id)),
   row => scope.eventById.get(row.event_id)?.name)];
 
-function table(title, rows, fields, emptyMessage, sort) {
+function table(title, rows, fields, emptyMessage, sort, priority) {
   if (!rows.length) return `<p class="empty">${escape(emptyMessage)}</p>`;
   const headers = fields.map((col, index) => col.sortValue
     ? sortHeader(escape(col.title), index, sort) : `<th scope="col">${escape(col.title)}</th>`).join('');
   const selected = fields[sort?.column];
   const ordered = selected?.sortValue ? sortTableRows(rows, selected.sortValue, sort.direction, selected.compare) : rows;
-  const data = ordered.slice(0, state.limit).map(row =>
+  const displayed = priority ? [...ordered].sort((a, b) => priority(a) - priority(b)) : ordered;
+  const data = displayed.slice(0, state.limit).map(row =>
     `<tr>${fields.map(col => `<td>${col.render(row)}</td>`).join('')}</tr>`).join('');
   const shown = Math.min(state.limit, rows.length);
   return `<div class="table-heading"><h2 id="table-title">${escape(title)}</h2><span class="count" role="status">${shown} of ${rows.length}</span></div>
@@ -1166,6 +1167,7 @@ function renderList(scope) {
   if (activeColumn) sortOptions.push(option('column', 'Table column'));
   replaceOptions(sort, sortOptions, activeColumn ? 'column' : sort.value);
   const venues = state.screen === 'venues';
+  const artists = state.screen === 'artists';
   const region = $('venue-region');
   if (venues) {
     const names = new Map();
@@ -1191,14 +1193,20 @@ function renderList(scope) {
       const comparison = sort.value === 'date-desc' ? byDate(date(b), date(a)) : byDate(date(a), date(b));
       return comparison || aName.localeCompare(bName);
     }
-    const comparison = state.screen === 'artists' ? compareArtistNames(aName, bName) : aName.localeCompare(bName);
+    const comparison = artists ? compareArtistNames(aName, bName) : aName.localeCompare(bName);
     return sort.value === 'name-desc' ? -comparison : comparison;
   });
   const managed = managedScreens[state.screen];
   const actions = managed ? [field('Actions', row => manageButton(managed[0], row, name(row), true))] : [];
-  const headingSort = activeColumn ?? (state.screen === 'artists'
+  const headingSort = activeColumn ?? (artists
     ? { column: 0, direction: sort.value === 'name-desc' ? 'descending' : 'ascending' } : undefined);
-  return table(screenInfo[state.screen][0], filtered, [...columns, ...actions], 'No records match these filters.', headingSort);
+  const clientPriority = artists || venues ? row => {
+    const owner = scope.organizationById.get(row.organization_id);
+    if (owner?.status !== 'active' || owner.organization_type === 'studio') return 2;
+    return owner.id === state.scope ? 0 : 1;
+  } : undefined;
+  return table(screenInfo[state.screen][0], filtered, [...columns, ...actions],
+    'No records match these filters.', headingSort, clientPriority);
 }
 
 function render() {
