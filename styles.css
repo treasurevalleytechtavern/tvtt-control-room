@@ -271,6 +271,8 @@ dd { margin: 0; white-space: pre-wrap; }
 .event-fields .full-field { grid-column: 1 / -1; }
 .event-fields .checkbox { display: flex; align-items: center; }
 .event-fields .checkbox input { width: auto; }
+label.image-upload-option { display: flex; align-items: center; gap: .4rem; }
+label.image-upload-option input { width: auto; }
 .detail-actions { margin-top: .55rem; }
 .asset-card { display: flex; align-items: center; gap: .65rem; margin: .3rem 0; }
 .asset-preview { display: grid; place-items: center; flex: none; width: 74px; height: 99px; border: 1px solid var(--line); border-radius: 4px; background: var(--page); }

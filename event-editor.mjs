@@ -6,6 +6,7 @@ import { httpUrl, indexArtistGenres, label, lineupGenreIds } from './domain.mjs'
 import { recordTypes } from './record-fields.mjs';
 import { directoryLink } from './directory-profiles.mjs';
 import { compareArtistNames } from './artist-sort-v1.mjs';
+import { imageUploadDetails, prepareImageUpload } from './image-upload.mjs';
 
 const chars = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => chars[char]);
@@ -112,7 +113,8 @@ function patchDraftElement(current, next) {
   if (tag === 'SELECT' && current.value !== selected) current.value = selected;
 }
 
-export function createEventEditor(dialog, { getClient, getScope, getSetupProjectRef, onSaved, onCancel, onCreateRelated, submissions, onProfile }) {
+export function createEventEditor(dialog, { getClient, getScope, getSetupProjectRef, getImageUploadSettings,
+  onSaved, onCancel, onCreateRelated, submissions, onProfile }) {
   const body = dialog.querySelector('.event-editor-body');
   const title = dialog.querySelector('h2');
   const form = dialog.querySelector('form');
@@ -164,7 +166,7 @@ export function createEventEditor(dialog, { getClient, getScope, getSetupProject
     const work = {
       controller: new AbortController(), originalId: id, id: proposal?.id || (proposal ? crypto.randomUUID() : id || crypto.randomUUID()),
       expanded: new Set(initiallyOpen), optional: new Map(), dateTimes: new Map(), pickerIds: new Map(),
-      files: new Map(), newUploads: new Map(), manualVenue: Boolean(id),
+      files: new Map(), filePreviews: new Map(), newUploads: new Map(), manualVenue: Boolean(id),
       manualDefaults: new Set(), dirty: false, saving: false, committed: false, attempt: null,
       client, proposal, objectUrls: new Map(), previews: new Map(),
     };
@@ -460,12 +462,15 @@ export function createEventEditor(dialog, { getClient, getScope, getSetupProject
     const media = addPicker('media', 'Attach existing asset', 'assets', { candidates: directory.assets.filter(asset =>
       !work.proposal || !work.newUploads.has(asset.id)) }) +
       `<label class="draft-file" ${work.proposal ? 'data-artwork-drop' : ''}>${work.proposal ? 'Drop artwork here or choose files' : 'Add promotional files'}
-        <input type="file" data-draft-files multiple accept="${Object.keys(eventUploadExtensions).join(',')}"></label>`
+        <input type="file" data-draft-files multiple ${work.preparingFiles ? 'disabled' : ''} accept="${Object.keys(eventUploadExtensions).join(',')}"></label>
+        <p class="count">Export SVG files as PNG for upload.</p>`
       + (work.proposal ? fold('Add an external image URL', `<div class="draft-inline">
         <label>Image URL<input type="url" data-inline-field="external_url"></label>
         <button type="button" data-draft-action="add-image-url">Add image</button></div>`) : '')
       + draft.media.map(row => {
         const upload = work.newUploads.get(row.asset_id);
+        const prepared = work.filePreviews.get(row.asset_id);
+        const preserve = prepared && work.files.get(row.asset_id) === prepared.original;
         const asset = directory.assets.find(entry => entry.id === row.asset_id);
         const pending = asset?.status === 'needed' && asset.storage_path?.startsWith(
           `control-room/${work.proposal ? 'submissions' : 'event-drafts'}/${work.id}/`);
@@ -478,8 +483,12 @@ export function createEventEditor(dialog, { getClient, getScope, getSetupProject
           field('media', row, 'is_primary', work.proposal ? 'Primary artwork' : 'Primary for this role', { type: 'checkbox' }));
         return item('media', row, upload?.title || asset?.title || 'Attached asset',
           (image ? `<img class="draft-artwork-preview" src="${esc(image)}" alt="${esc(upload?.alt_text || asset?.alt_text || 'Artwork preview')}" loading="lazy" referrerpolicy="no-referrer">` : '')
-          + fields + artworkFields + (pending && !work.files.has(row.asset_id)
-            ? `<label>Resume pending upload<input type="file" data-resume-upload="${esc(row.asset_id)}"></label>`
+          + fields + artworkFields + (prepared ? `<p class="count" role="status">${esc(imageUploadDetails(prepared, preserve))}</p>` : '')
+          + (prepared && prepared.file !== prepared.original ? `<label class="image-upload-option">
+              <input type="checkbox" data-preserve-image="${esc(row.asset_id)}" ${preserve ? 'checked' : ''}> Preserve original quality</label>
+              ${preserve ? '' : `<a class="record-link" href="${esc(image)}" download="${esc(prepared.file.name)}">Download optimized file</a>`}` : '')
+          + (pending && !work.files.has(row.asset_id)
+            ? `<label>Resume pending upload<input type="file" data-resume-upload="${esc(row.asset_id)}" ${work.preparingFiles ? 'disabled' : ''}></label>`
             : work.files.has(row.asset_id) ? '<p class="count">Uploads when you save.</p>' : ''), 'Detach artwork');
       }).join('');
 
@@ -569,7 +578,8 @@ export function createEventEditor(dialog, { getClient, getScope, getSetupProject
     patchDraftChildren(body, template.content);
     if (work.readOnly) for (const field of body.querySelectorAll('input,textarea,select,button:not([data-directory-record])')) field.disabled = true;
     work.pickers = pickers;
-    save.disabled = false;
+    save.disabled = Boolean(work.preparingFiles);
+    if (submitForReview) submitForReview.disabled = save.disabled;
   }
 
   function addLink(work, section, id) {
@@ -670,32 +680,59 @@ export function createEventEditor(dialog, { getClient, getScope, getSetupProject
     if (input.tagName !== 'SELECT') updateField(work, input);
   });
 
-  function addArtworkFiles(work, files, element, resumeId) {
+  function setArtworkFile(work, id, file) {
+    work.files.set(id, file);
+    if (file.type.startsWith('image/')) {
+      URL.revokeObjectURL(work.objectUrls.get(id) || '');
+      work.objectUrls.set(id, URL.createObjectURL(file));
+    }
+  }
+
+  function setArtworkMetadata(upload, file) {
+    Object.assign(upload, { file_name: file.name, mime_type: file.type, file_size_bytes: file.size });
+  }
+
+  async function addArtworkFiles(work, files, element, resumeId) {
+    if (!files.length || work.preparingFiles) return;
+    const selected = [...files];
+    if (element.type === 'file') element.value = '';
+    work.preparingFiles = true;
+    say('Preparing files…');
+    refreshSection(work, element);
     let error = '';
-    for (const file of files) {
-      if (!eventUploadExtensions[file.type] || !file.size || (work.proposal && file.size > 20 * 1024 * 1024)) {
+    for (const source of selected) {
+      if (!eventUploadExtensions[source.type] || !source.size || (work.proposal && source.size > 20 * 1024 * 1024)) {
         error = work.proposal ? 'Choose a JPEG, PNG, WebP, GIF, or PDF up to 20 MB.' : 'Select a JPEG, PNG, WebP, GIF, or PDF.';
         continue;
       }
       const id = resumeId || crypto.randomUUID();
-      const reserved = work.newUploads.get(id);
-      if (resumeId && reserved && (reserved.mime_type !== file.type || reserved.file_size_bytes !== file.size)) {
-        error = 'Select the original artwork file to finish this upload.';
-        continue;
-      }
-      work.files.set(id, file);
-      if (file.type.startsWith('image/')) {
-        URL.revokeObjectURL(work.objectUrls.get(id) || '');
-        work.objectUrls.set(id, URL.createObjectURL(file));
-      }
-      if (!resumeId) {
-        work.newUploads.set(id, { id, title: file.name.replace(/\.[^.]+$/, '').slice(0, 255) || file.name,
-          asset_type: file.type === 'application/pdf' ? 'document' : 'flyer',
-          file_name: file.name, mime_type: file.type, file_size_bytes: file.size });
+      const reserved = resumeId && (work.newUploads.get(id) || work.directory.assets.find(asset => asset.id === id));
+      const matchesReservation = file => reserved?.mime_type === file.type && Number(reserved.file_size_bytes) === file.size;
+      const prepared = matchesReservation(source) ? null : await prepareImageUpload(source, getImageUploadSettings?.());
+      if (!isCurrent(work)) return;
+      const file = prepared?.file ?? source;
+      if (resumeId) {
+        if (!work.draft.media.some(row => row.asset_id === id)) continue;
+        if (!matchesReservation(file)) {
+          error = 'Select the prepared upload file, or retry with the original file in the same browser.';
+          continue;
+        }
+      } else {
+        if (work.proposal && file.size > 20 * 1024 * 1024) {
+          error = 'The prepared artwork exceeds 20 MB.';
+          continue;
+        }
+        const upload = { id, title: source.name.replace(/\.[^.]+$/, '').slice(0, 255) || source.name,
+          asset_type: source.type === 'application/pdf' ? 'document' : 'flyer' };
+        setArtworkMetadata(upload, file);
+        work.newUploads.set(id, upload);
+        if (source.type.startsWith('image/')) work.filePreviews.set(id, prepared);
         addLink(work, 'media', id);
       }
+      setArtworkFile(work, id, file);
       work.dirty = true;
     }
+    work.preparingFiles = false;
     refreshSection(work, element);
     say(error || 'File added to draft.', Boolean(error));
   }
@@ -708,7 +745,7 @@ export function createEventEditor(dialog, { getClient, getScope, getSetupProject
     const work = active;
     if (!target || !work?.draft || work.readOnly || work.saving || work.committed) return;
     event.preventDefault();
-    addArtworkFiles(work, event.dataTransfer.files, target);
+    void addArtworkFiles(work, event.dataTransfer.files, target);
   });
 
   body.addEventListener('change', event => {
@@ -724,7 +761,18 @@ export function createEventEditor(dialog, { getClient, getScope, getSetupProject
       return;
     }
     if (input.hasAttribute('data-draft-files') || input.dataset.resumeUpload) {
-      addArtworkFiles(work, input.files, input, input.dataset.resumeUpload);
+      void addArtworkFiles(work, input.files, input, input.dataset.resumeUpload);
+      return;
+    }
+    if (input.dataset.preserveImage) {
+      const id = input.dataset.preserveImage;
+      const prepared = work.filePreviews.get(id);
+      if (!prepared) return;
+      const file = input.checked ? prepared.original : prepared.file;
+      setArtworkFile(work, id, file);
+      setArtworkMetadata(work.newUploads.get(id), file);
+      work.dirty = true;
+      refreshSection(work, input);
       return;
     }
     if (input.tagName !== 'SELECT') return;
@@ -862,6 +910,7 @@ export function createEventEditor(dialog, { getClient, getScope, getSetupProject
       }
       if (section === 'media') {
         work.files.delete(target);
+        work.filePreviews.delete(target);
         work.newUploads.delete(target);
         URL.revokeObjectURL(work.objectUrls.get(target) || '');
         work.objectUrls.delete(target);
@@ -899,7 +948,7 @@ export function createEventEditor(dialog, { getClient, getScope, getSetupProject
   });
 
   async function submit(work, review = false) {
-    if (!work?.draft || work.readOnly || work.saving || !getClient()) return;
+    if (!work?.draft || work.readOnly || work.preparingFiles || work.saving || !getClient()) return;
     if (!work.committed) {
       const invalidInput = [...body.querySelectorAll('input[data-field]:not([data-date-time-part])')]
         .find(input => input.validity.badInput);
@@ -989,7 +1038,7 @@ export function createEventEditor(dialog, { getClient, getScope, getSetupProject
       if (isCurrent(work)) {
         say(error.message, true);
         if (work.committed && work.files.size) {
-          body.innerHTML = '<p>The event and its links are saved. Pending files stay private. You can retry here or reopen the event later and select the original file.</p>';
+          body.innerHTML = '<p>The event and its links are saved. Pending files stay private. Retry here, or reopen the event and select the prepared upload file or the original file in the same browser.</p>';
           save.textContent = 'Retry uploads';
         } else if (work.committed && work.proposal) {
           work.committed = false;

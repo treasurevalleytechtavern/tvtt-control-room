@@ -1,5 +1,6 @@
 {
   "projectUrl": "",
   "publishableKey": "",
-  "assetBaseUrls": {}
+  "assetBaseUrls": {},
+  "imageUpload": { "maxDimension": 1800, "webpQuality": 0.85 }
 }

@@ -50,7 +50,7 @@ Apply the [membership editor migration](supabase/migrations/20261201000100_contr
 
 **Booking status** uses the existing event status, independent of website approval. Unknown admissions and availability use the existing **Unknown** options. The official event or announcement link uses the existing event information URL. Directory requests appear in the submission and create research tasks when submitted. The workflow uses one private submission table for revisions and the existing event, ticket, directory, media, membership, and publication records when applying changes.
 
-The artwork picker accepts JPEG, PNG, WebP, GIF and PDF up to 20 MB, and external image URLs. TVTT-hosted uploads stay in private Storage through review. On approval, JPEG, PNG and WebP copies are sized for the web and served as WebP. GIF and PDF copies retain their formats. Originals remain in private Storage and Owners can open them from the organization artwork library. Detaching artwork removes the event link. External images remain hosted by their original provider. Website consumers can use the additive `external_url` field in `published_event_assets` to display approved external artwork.
+The artwork picker accepts JPEG, PNG, WebP, GIF and PDF up to 20 MB, and external image URLs. TVTT-hosted uploads stay in private Storage through review. On approval, the existing website workflow serves JPEG, PNG and WebP artwork as WebP. GIF and PDF copies retain their formats. Owners can open the private upload from the organization artwork library. Detaching artwork removes the event link. External images remain hosted by their original provider. Website consumers can use the additive `external_url` field in `published_event_assets` to display approved external artwork.
 
 Apply the [submissions migration](supabase/migrations/20261202000000_control_room_event_submissions.sql) and then the [linked directory profiles migration](supabase/migrations/20261202000100_control_room_linked_directory_profiles.sql) to staging before deploying the app. They depend on the existing organization, event history and unified editor SQL. The submissions migration retires the prior client save, confirmation, and publishing RPCs. Deploy the database and app changes together. In staging, verify signed Storage reads and uploads with Contributor, Editor and Owner accounts, approve and replace a live poster, and confirm the existing website consumers load the approved feed. Retry interrupted artwork transfers from **Resume approval**. If a canonical event changes during an artwork release, TVTT can decline the stale submission and review the prepared public files before opening a new proposal.
 
@@ -72,7 +72,7 @@ The client selection preselects a sole active linked venue on a new event. Linke
 
 TVTT Core has the [event save migration](supabase/proposals/004_unified_event_editor.sql) installed. If you point a local build at a different project without that migration, open **Enable saving complete event drafts** to copy or download the SQL. See the [staging verification and security review](COMPLETENESS-AUDIT.md#unified-event-editor) before applying it. **Check setup** detects the migration while keeping the open draft. While setup is pending, **Save event** can save event details alone.
 
-In **Media and promotional assets**, attach an existing Media record or select JPEG, PNG, WebP, GIF or PDF files. The transaction first creates and attaches private Media records. If a later file transfer fails, retry in the editor or reopen the event and select the original file beside the pending attachment. Reuse the same Media record across events, and use **View asset** to see which events reference it.
+In **Media and promotional assets**, attach an existing Media record or select JPEG, PNG, WebP, GIF or PDF files. The transaction first creates and attaches private Media records. If a later file transfer fails, retry in the editor or reopen the event and resume beside the pending attachment. Reuse the same Media record across events, and use **View asset** to see which events reference it.
 
 Image attachments display in a 74 × 99 px thumbnail frame. **Copy file link** copies the URL and shows **Open file**. Private Storage links expire after five minutes. Imported paths like `/street-team/kits/flyer.jpg` resolve against the client's website. When the files are hosted on a different origin, set `assetBaseUrls` in `config.local.json`, using the client slug as the key and the HTTPS origin as the value.
 
@@ -88,6 +88,14 @@ Website publication uses the existing published views. A site's integration shou
 
 Apply the [Local Support migration](supabase/migrations/20261201001200_event_artist_local_support.sql) before releasing the new lineup role. Website templates can use `published_event_artists.role = 'local_support'` to highlight these artists and continue ordering the lineup by `billing_order`.
 
+## Optimize new image uploads
+
+The event inspector, event editor, and client artwork picker prepare new images in the browser before uploading to Supabase. Check the preview, original and optimized sizes, and selected dimensions before saving. By default the app uploads one file, using the optimized version when it is smaller. It targets 1800 px on the longest edge and 85% WebP quality for photos, keeps the aspect ratio, and never enlarges images. Transparent PNGs use PNG and keep their alpha channel. Smaller transparent images and already-sized WebP images keep their source bytes.
+
+Choose **Preserve original quality** to send the source bytes when an optimized version is offered, for example for fine lettering, print artwork, or embedded credits. Asset credit and alt text fields follow the existing workflow. GIF, animated WebP, animated PNG, and PDF retain their source bytes on upload. Export SVG artwork as a transparent PNG for a managed upload, or use a hosted image URL in the client artwork picker. The separate website approval step still prepares PNG artwork as WebP, so use GIF or animated WebP when animation must carry through website approval. The optimizer runs only for new file selections. Existing Media records and imported links are left as stored.
+
+Adjust `imageUpload.maxDimension` and `imageUpload.webpQuality` in `config.local.json` for a local installation. The hosted build uses the defaults in [`image-upload.mjs`](image-upload.mjs). If a draft transfer fails, retry while the editor stays open. If you reopen it, choose the exact prepared file from **Download optimized file**, or reselect the source using the same browser and optimization settings. The app checks the selected MIME type and byte count against the pending record before completing the upload.
+
 ## What to test
 
 1. Sign in and open a dashboard queue. Select a record to inspect its lineup, tickets, linked media and publication destinations.
@@ -95,6 +103,7 @@ Apply the [Local Support migration](supabase/migrations/20261201001200_event_art
 3. Compare global approval and website approval in Publishing. These are separate database fields.
 4. Search Events by artist, venue or tour. Try a status filter and toggle past events.
 5. Sign out and check that the sign-in screen returns.
+6. Upload a large JPEG from the event inspector, event editor, and client artwork picker. Compare the displayed preview and sizes with the uploaded file and Media record. Repeat with **Preserve original quality**, a transparent PNG, and an animated GIF. In the client picker, check that alt text and credit save alongside the uploaded artwork. Interrupt a draft upload and retry it.
 
 Pending media is derived from linked asset statuses and open missing-asset tasks. The missing-ticket queue looks for usable public URLs on paid or ticketed events, with exemptions for free shows, door sales, or concluded sales. Client selection organizes the administrator's workspace. Database authorization is enforced by TVTT Core.
 

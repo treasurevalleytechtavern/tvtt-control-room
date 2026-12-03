@@ -29,7 +29,7 @@ export async function connect({ temporary = false } = {}) {
   } catch {
     // Handle unreadable configuration along with missing or invalid settings.
   }
-  const { projectUrl, publishableKey, assetBaseUrls = {}, localSetup = false } = config ?? {};
+  const { projectUrl, publishableKey, assetBaseUrls = {}, imageUpload, localSetup = false } = config ?? {};
   if (!/^https:\/\/[a-z0-9]+\.supabase\.co\/?$/.test(projectUrl ?? '') ||
       !/^sb_publishable_[\w-]+$/.test(publishableKey ?? '')) {
     const local = ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname);
@@ -45,7 +45,7 @@ export async function connect({ temporary = false } = {}) {
     },
   });
   const projectRef = new URL(projectUrl).hostname.split('.')[0];
-  return { client, assetBaseUrls, projectRef, localSetup };
+  return { client, assetBaseUrls, imageUpload, projectRef, localSetup };
 }
 
 export async function isAdministrator(client, userId) {
@@ -198,7 +198,7 @@ const eventEditorDirectory = {
   genres: 'id,name',
   artist_genres: 'artist_id,genre_id',
   tours: 'id,name,organization_id',
-  assets: 'id,title,asset_type,status,storage_bucket,storage_path,mime_type',
+  assets: 'id,title,asset_type,status,storage_bucket,storage_path,mime_type,file_size_bytes',
   websites: 'id,name,organization_id,status,publishing_scope,auto_match_events,requires_approval,market',
   sources: 'id,title,url',
   website_venues: 'website_id,venue_id',
@@ -289,7 +289,7 @@ export async function finishEventUpload(client, eventId, id, file) {
   const { data: asset, error: metadataError } = await client.from('assets').select('id,status,file_size_bytes')
     .eq('id', id).eq('storage_bucket', 'private-media').eq('storage_path', path).maybeSingle();
   if (metadataError || !asset || Number(asset.file_size_bytes) !== file.size || !['needed', 'received'].includes(asset.status)) {
-    throw new Error('Select the original file for this pending Media record.');
+    throw new Error('Select the file reserved for this pending Media record.');
   }
   if (asset.status === 'received') return;
   const { error } = await client.storage.from('private-media').upload(path, file, { upsert: false });

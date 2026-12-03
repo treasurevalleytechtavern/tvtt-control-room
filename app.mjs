@@ -1,5 +1,7 @@
 import { connect, isAdministrator, readWorkspace, readAccountMemberships, saveTicketLink, attachEventAsset,
-  supportsRelationshipDetach, detachRecordRelationship, relationshipKeys, registerPrivateAsset, assetStoragePreview } from './core.mjs';
+  supportsRelationshipDetach, detachRecordRelationship, relationshipKeys, registerPrivateAsset, assetStoragePreview,
+  eventUploadExtensions } from './core.mjs';
+import { imageUploadDetails, prepareImageUpload } from './image-upload.mjs';
 import { buildWorkspace, inClientScope, dashboard, isHistoricalRecord, eventGenreIds, label, clock, httpUrl, assetImageCandidates, assetLinkUrl, byDate } from './domain.mjs';
 import { createRecordsWorkspace } from './records.mjs';
 import { createClientWorkspace } from './client-workspace.mjs';
@@ -64,6 +66,7 @@ const records = createRecordsWorkspace($('records'), {
 });
 const unifiedEditor = createEventEditor($('unified-event-editor'), {
   getClient: () => state.platformAdmin && state.client,
+  getImageUploadSettings: () => state.imageUpload,
   getScope: () => state.scope,
   getSetupProjectRef: () => state.localSetup ? state.projectRef : null,
   onCreateRelated: openRelatedRecord,
@@ -91,6 +94,7 @@ const clientWorkspace = createClientWorkspace({
   adminPanel: $('admin-submissions'), clientPanel: $('client-submissions'),
   artworkPanel: $('client-artwork'), memberPanel: $('client-members'),
   getClient: () => state.user && state.client,
+  getImageUploadSettings: () => state.imageUpload,
   onProfile: (...args) => void directoryProfiles.open(...args),
   getOrganizations: () => (state.data?.organizations ?? []).filter(org => org.status === 'active').sort((a, b) => a.name.localeCompare(b.name)),
   onChange: () => {
@@ -383,7 +387,7 @@ function clearWorkspace() {
   state.assetReturnEvent = null;
   state.editorReturnEvent = null;
   $('event-tabs').hidden = true;
-  state.eventDraft = null;
+  clearEventDraft();
   $('inspector').close();
   $('inspector-title').textContent = '';
   $('inspector-subtitle').textContent = '';
@@ -523,6 +527,7 @@ async function start() {
       const connection = await connect();
       state.client = connection.client;
       state.assetBaseUrls = connection.assetBaseUrls;
+      state.imageUpload = connection.imageUpload;
       state.projectRef = connection.projectRef;
       state.localSetup = connection.localSetup;
       let authChange;
@@ -1279,7 +1284,7 @@ function openEvent(id, message = '', section = state.inspectedEvent === id ? sta
   state.inspectedEvent = id;
   state.inspectedAsset = null;
   state.assetReturnEvent = null;
-  state.eventDraft = null;
+  clearEventDraft();
   $('event-tabs').hidden = false;
   $('edit-event').hidden = !state.platformAdmin;
   $('manage-inspected').hidden = !state.platformAdmin;
@@ -1788,9 +1793,10 @@ function beginEventDetach(table, linkedId) {
   });
 }
 
-const mediaFileTypes = {
-  'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'application/pdf': 'pdf',
-};
+function clearEventDraft() {
+  if (state.eventDraft?.previewUrl) URL.revokeObjectURL(state.eventDraft.previewUrl);
+  state.eventDraft = null;
+}
 
 function beginAssetEdit(action) {
   const event = state.data?.eventById.get(state.inspectedEvent);
@@ -1801,14 +1807,19 @@ function beginAssetEdit(action) {
   $('edit-event').hidden = true;
   $('event-tabs').hidden = true;
   const fields = uploads ? `
-    <label class="full-field">Asset file<input name="file" type="file" accept="${Object.keys(mediaFileTypes).join(',')}" required></label>
+    <label class="full-field">Asset file<input name="file" type="file" accept="${Object.keys(eventUploadExtensions).join(',')}" required></label>
+    <div class="full-field" data-image-upload hidden>
+      <label class="image-upload-option" hidden><input name="preserveOriginal" type="checkbox"> Preserve original quality</label>
+      <p class="count" data-image-details role="status"></p>
+      <img class="draft-artwork-preview" alt="Selected upload preview" hidden>
+    </div>
     <label>Title<input name="title" type="text" required></label>
     <label>Asset type<select name="type"><option value="flyer">Flyer</option><option value="photo">Photo</option>
       <option value="logo">Logo</option><option value="social_graphic">Social graphic</option><option value="document">Document</option></select></label>`
     : `<label>Search media<input name="search" type="search"></label><label>Asset<select name="asset" required></select></label>`;
   const title = uploads ? 'Upload and attach asset' : 'Attach existing asset';
   $('inspector-content').innerHTML = `<h3>${title}</h3>
-    <p id="asset-notice">${uploads ? 'Uploads stay in private storage and become reusable in Media.'
+    <p id="asset-notice">${uploads ? 'Uploads stay in private storage and become reusable in Media. Export SVG files as PNG for upload.'
       : 'Search Media for an asset to link to this event.'}</p>
     <form id="asset-edit" aria-describedby="asset-notice">
       <fieldset class="event-fields">${fields}</fieldset>
@@ -1817,7 +1828,8 @@ function beginAssetEdit(action) {
       <p class="save-status" role="status" aria-live="polite"></p>
     </form>`;
   const form = $('asset-edit');
-  if (!uploads) configureAssetPicker(form, event);
+  if (uploads) configureImageUpload(form, draft);
+  else configureAssetPicker(form, event);
   form.addEventListener('input', () => { draft.dirty = true; });
   $('cancel-asset').addEventListener('click', () => {
     if (canLeaveEventEdit()) {
@@ -1827,13 +1839,14 @@ function beginAssetEdit(action) {
   });
   form.addEventListener('submit', async submission => {
     submission.preventDefault();
-    if (state.eventDraft !== draft || draft.saving || !state.platformAdmin) return;
+    if (state.eventDraft !== draft || draft.preparing || draft.saving || !state.platformAdmin) return;
     const values = new FormData(form);
     if (uploads && !draft.upload) {
-      const file = values.get('file');
+      const source = form.elements.file.files[0];
+      const file = draft.image?.original === source && !form.elements.preserveOriginal.checked ? draft.image.file : source;
       const title = values.get('title').trim();
-      const extension = mediaFileTypes[file.type];
-      if (!title || !extension || !file.size) {
+      const extension = eventUploadExtensions[file?.type];
+      if (!title || !extension || !file?.size) {
         const status = form.querySelector('.save-status');
         status.textContent = 'Enter a title and select a JPEG, PNG, WebP, GIF or PDF file.';
         status.classList.add('error');
@@ -1841,12 +1854,51 @@ function beginAssetEdit(action) {
       }
       const id = crypto.randomUUID();
       draft.upload = { id, file, title, type: values.get('type'), path: `control-room/${id}.${extension}` };
-      for (const key of ['file', 'title', 'type']) form.elements[key].disabled = true;
+      for (const key of ['file', 'title', 'type', 'preserveOriginal']) form.elements[key].disabled = true;
     }
     await saveInspectorDraft(form, draft, () => attachAssetFromForm(draft, values.get('asset')),
       'Asset attached to this event.', action);
   });
   (uploads ? form.elements.file : form.elements.search).focus();
+}
+
+function configureImageUpload(form, draft) {
+  const panel = form.querySelector('[data-image-upload]');
+  const preview = panel.querySelector('img');
+  const details = panel.querySelector('[data-image-details]');
+  const preserve = form.elements.preserveOriginal;
+  const submit = form.querySelector('[type="submit"]');
+
+  function showImage() {
+    if (draft.previewUrl) URL.revokeObjectURL(draft.previewUrl);
+    draft.previewUrl = null;
+    const image = draft.image;
+    preserve.closest('label').hidden = !image || image.file === image.original;
+    details.textContent = image ? imageUploadDetails(image, preserve.checked) : '';
+    preview.hidden = !image;
+    if (image) {
+      draft.previewUrl = URL.createObjectURL(preserve.checked ? image.original : image.file);
+      preview.src = draft.previewUrl;
+    } else preview.removeAttribute('src');
+  }
+
+  preserve.addEventListener('change', showImage);
+  form.elements.file.addEventListener('change', async () => {
+    const file = form.elements.file.files[0];
+    preserve.checked = false;
+    draft.image = null;
+    showImage();
+    const validImage = file?.type.startsWith('image/') && Boolean(eventUploadExtensions[file.type]) && file.size > 0;
+    panel.hidden = !validImage;
+    draft.preparing = submit.disabled = Boolean(validImage);
+    if (!validImage) return;
+    details.textContent = 'Preparing image preview…';
+    const image = await prepareImageUpload(file, state.imageUpload);
+    if (state.eventDraft !== draft || form.elements.file.files[0] !== file) return;
+    draft.image = image;
+    draft.preparing = submit.disabled = false;
+    showImage();
+  });
 }
 
 function configureAssetPicker(form, event) {
@@ -1915,7 +1967,7 @@ $('inspector').addEventListener('cancel', event => {
   if (!canLeaveEventEdit()) event.preventDefault();
 });
 $('inspector').addEventListener('close', () => {
-  state.eventDraft = null;
+  clearEventDraft();
 });
 window.addEventListener('beforeunload', event => {
   if (!state.eventDraft?.dirty && !records.hasDraft() && !unifiedEditor.hasDraft() && !clientWorkspace.hasDraft()) return;

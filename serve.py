@@ -51,6 +51,7 @@ PUBLIC_FILES = {
     "/record-fields.mjs",
     "/event-draft.mjs",
     "/event-editor.mjs",
+    "/image-upload.mjs",
     "/artist-sort-v1.mjs",
     "/table-sort.mjs",
     "/client-workspace.mjs",
@@ -80,7 +81,17 @@ def browser_config(values):
         for name, origin in asset_origins.items()
     ):
         raise ValueError("Asset base URLs must map client slugs to HTTPS origins.")
-    return {"projectUrl": project_url, "publishableKey": key, "assetBaseUrls": asset_origins}
+    config = {"projectUrl": project_url, "publishableKey": key, "assetBaseUrls": asset_origins}
+    image_upload = values.get("imageUpload")
+    if isinstance(image_upload, dict):
+        settings = config["imageUpload"] = {}
+        max_dimension = image_upload.get("maxDimension")
+        webp_quality = image_upload.get("webpQuality")
+        if type(max_dimension) is int and max_dimension > 0:
+            settings["maxDimension"] = max_dimension
+        if type(webp_quality) in (int, float) and 0 < webp_quality <= 1:
+            settings["webpQuality"] = webp_quality
+    return config
 
 
 def static_config():

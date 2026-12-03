@@ -1,6 +1,7 @@
 import { eventUploadExtensions } from './core.mjs';
 import { createEventEditor, dateTimeInZone } from './event-editor.mjs';
 import { httpUrl, label } from './domain.mjs';
+import { prepareApprovedArtwork } from './image-upload.mjs';
 
 const chars = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => chars[ch]);
@@ -16,27 +17,10 @@ async function rpc(client, name, params, signal) {
   return data;
 }
 
-async function optimizeArtwork(blob, mime) {
-  if (!['image/jpeg', 'image/png', 'image/webp'].includes(mime)) return blob;
-  const bitmap = await createImageBitmap(blob);
-  try {
-    const scale = Math.min(1, 1800 / Math.max(bitmap.width, bitmap.height));
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-    canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-    const result = await new Promise(resolve => canvas.toBlob(resolve, 'image/webp', .85));
-    if (result?.type !== 'image/webp') throw new Error('This browser could not prepare a web version of the artwork.');
-    return result;
-  } finally {
-    bitmap.close();
-  }
-}
-
 const forWork = work => ({ target_organization: work.proposal.organization, target_submission: work.id });
 
 export function createClientWorkspace({ editorDialog, reviewDialog, clientPanel, adminPanel, memberPanel, artworkPanel,
-  getClient, getOrganizations, onChange, onProfile }) {
+  getClient, getOrganizations, getImageUploadSettings, onChange, onProfile }) {
   let view = null;
   let request;
   let review;
@@ -62,7 +46,7 @@ export function createClientWorkspace({ editorDialog, reviewDialog, clientPanel,
     async upload(work, id, file) {
       const path = 'control-room/submissions/' + work.id + '/' + id + '.' + eventUploadExtensions[file.type];
       const { error } = await work.client.storage.from('private-media').upload(path, file, { upsert: false });
-      if (error && !duplicate(error)) throw new Error('The draft was saved. The upload did not finish. Retry with the original file.');
+      if (error && !duplicate(error)) throw new Error('The draft was saved. The upload did not finish. Retry from this draft.');
       await rpc(work.client, 'finish_control_room_artwork', { target_organization: work.proposal.organization, target_asset: id });
     },
     async preview(work, asset) {
@@ -97,7 +81,7 @@ export function createClientWorkspace({ editorDialog, reviewDialog, clientPanel,
     },
   };
   const editor = createEventEditor(editorDialog, {
-    getClient, getScope: () => view?.org, getSetupProjectRef: () => null, submissions, onProfile,
+    getClient, getScope: () => view?.org, getSetupProjectRef: () => null, getImageUploadSettings, submissions, onProfile,
     onSaved: async (_id, work) => {
       await reload();
       showStatus(work.state === 'submitted' ? 'Submitted for review.' : 'Draft saved.');
@@ -319,7 +303,7 @@ export function createClientWorkspace({ editorDialog, reviewDialog, clientPanel,
           const original = document.createElement('button');
           original.type = 'button';
           original.className = 'record-link';
-          original.textContent = 'Get original';
+          original.textContent = 'Get private upload';
           original.onclick = async () => {
             const url = await submissions.preview({ client }, { storage_bucket: 'private-media', storage_path: item.original_path });
             if (url) {
@@ -327,10 +311,10 @@ export function createClientWorkspace({ editorDialog, reviewDialog, clientPanel,
               download.href = url;
               download.target = '_blank';
               download.rel = 'noopener noreferrer';
-              download.textContent = 'Open original';
+              download.textContent = 'Open private upload';
               original.replaceWith(download);
               download.focus();
-            } else original.textContent = 'Retry original';
+            } else original.textContent = 'Retry private upload';
           };
           li.append(' ', original);
         }
@@ -411,9 +395,9 @@ export function createClientWorkspace({ editorDialog, reviewDialog, clientPanel,
         feedback.textContent = 'Preparing website artwork ' + (index + 1) + ' of ' + plan.files.length + '…';
         const original = await selected.client.storage.from('private-media').download(file.private_path);
         if (original.error) throw new Error('Could not read the artwork original. Retry to resume this approval.');
-        const output = await optimizeArtwork(original.data, file.mime_type);
+        const output = await prepareApprovedArtwork(original.data, file.mime_type, getImageUploadSettings?.());
         const { error } = await selected.client.storage.from('public-media').upload(file.public_path, output, {
-          upsert: false, contentType: output.type || file.mime_type,
+          upsert: false, contentType: file.public_path.endsWith('.webp') ? 'image/webp' : file.mime_type,
         });
         if (error && !duplicate(error)) throw new Error('Could not transfer approved artwork. Retry to resume this approval.');
       }
