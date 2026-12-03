@@ -145,11 +145,12 @@ export function renderArtistPage(artist) {
 `;
 }
 
-export function renderSitemap(artists) {
-  const paths = ['', ...artists.map(artist => artist.slug).filter(validSlug).sort().map(slug => slug + '/')];
+export function renderSitemap(records, baseUrl = directoryUrl, includeIndex = true) {
+  const paths = records.map(record => record.slug).filter(validSlug).sort().map(slug => slug + '/');
+  if (includeIndex) paths.unshift('');
   return `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-${paths.map(path => `  <url><loc>${directoryUrl}${path}</loc></url>`).join('\n')}
+${paths.map(path => `  <url><loc>${baseUrl}${path}</loc></url>`).join('\n')}
 </urlset>
 `;
 }

@@ -1,9 +1,10 @@
 import { recordTypes } from './record-fields.mjs';
-import { mountArtistDirectory } from './artist-directory.mjs';
+import { mountArtistDirectory, mountVenueDirectory } from './artist-directory.mjs';
 import { compareArtistNames } from './artist-sort-v1.mjs';
 import { nextSort, sortHeader, sortTableRows } from './table-sort.mjs';
 import { httpUrl, label } from './domain.mjs';
 import { detachRecordRelationship, relationshipKeys } from './core.mjs';
+import { mountVenueImagery } from './venue-imagery.mjs';
 
 const related = {
   events: ['event_artists', 'ticket_links', 'event_genres', 'event_promoters', 'event_tours',
@@ -50,7 +51,9 @@ const chars = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#3
 const escape = value => String(value ?? '').replace(/[&<>"']/g, char => chars[char]);
 const titleFor = key => ({ organization_id: 'Client', info_url: 'Event information URL',
   is_primary: 'Primary', is_public: 'Public', url: 'URL', seo_title: 'SEO title',
-  primary_asset_id: 'Primary asset override', assigned_to: 'Assignee' })[key] || label(key.replace(/_id$/, ''));
+  primary_asset_id: 'Primary asset override', assigned_to: 'Assignee', default_age_policy: 'Ages and age restrictions',
+  ticketing_url: 'Ticketing URL', page_heading_1: 'Heading 1', page_body_1: 'Body 1', page_heading_2: 'Heading 2',
+  page_body_2: 'Body 2', page_heading_3: 'Heading 3', page_body_3: 'Body 3' })[key] || label(key.replace(/_id$/, ''));
 const localZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const identity = (meta, row) => JSON.stringify(meta.primary.map(key => row[key]));
 const getField = (meta, key) => meta.fields.find(field => field.key === key);
@@ -101,7 +104,8 @@ function selectFields(meta) {
   return [...new Set([...meta.primary, ...meta.fields.map(field => field.key)])].join(',');
 }
 
-export function createRecordsWorkspace(root, { getClient, getScope, canDetach, onChange, onEventEdit, onCreateRelated, isPastRecord }) {
+export function createRecordsWorkspace(root, { getClient, getScope, canDetach, onChange, onEventEdit, onCreateRelated, isPastRecord,
+  getImageUploadSettings, assetOrigin }) {
   let table = 'events';
   let filter = null;
   let version = 0;
@@ -116,6 +120,7 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
   let tableSort;
   let entryPoint = {};
   let requested = null;
+  let venueImagery;
 
   const current = () => recordTypes[table];
   const isDetachable = () => canDetach() && Object.hasOwn(relationshipKeys, table);
@@ -139,7 +144,30 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
   }
 
   function canLeave() {
-    return !saving && (!dirty || confirm('Discard unsaved record changes?'));
+    return !saving && !venueImagery?.busy && (!dirty || confirm('Discard unsaved record changes?'));
+  }
+
+  function clearVenueImagery() {
+    venueImagery?.dispose();
+    venueImagery = null;
+  }
+
+  function imagerySection() {
+    return `<details data-venue-imagery class="record-fieldset"><summary>Venue imagery</summary>
+      <p class="count">Image selections save separately from venue details. Removing a selection keeps the Media record and its links.</p>
+      <p class="save-status" data-image-status role="status"></p><div data-venue-image-content></div>
+      <div class="record-fieldset venue-image-picker" data-venue-image-picker hidden></div>
+      <button type="button" data-image-action="reload">Reload images</button></details>`;
+  }
+
+  function bindVenueImagery(row) {
+    const panel = root.querySelector('[data-venue-imagery]');
+    if (!panel) return;
+    const client = getClient();
+    venueImagery = mountVenueImagery(panel, {
+      client, venue: row, assetOrigin, imageSettings: getImageUploadSettings, onUpload: onChange,
+      loadAssets: fields => fetchRows(client, 'assets', fields, null, ['id']),
+    });
   }
 
   function invalidGenreParent(parentId, genreId) {
@@ -152,6 +180,7 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
   }
 
   function reset() {
+    clearVenueImagery();
     version++;
     dirty = false;
     includePast = false;
@@ -167,6 +196,7 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
 
   async function show(next = table, target, context = null, message = '', entry = {}) {
     if (!getClient() || !recordTypes[next]) return;
+    clearVenueImagery();
     const token = ++version;
     if (next !== table || context?.key !== filter?.key) {
       includePast = false;
@@ -292,6 +322,7 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
   }
 
   function openRecord(row, message = '') {
+    clearVenueImagery();
     dirty = false;
     const meta = current();
     const fields = meta.fields.filter(field => !hiddenReadFields.has(field.key) && row[field.key] != null);
@@ -309,17 +340,20 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
       </div><p id="record-feedback" class="save-status" role="status">${escape(message)}</p>
       ${related[table] ? `<div class="record-related" aria-label="Related records">${related[table].map(key =>
         `<button type="button" data-record-action="related" data-related="${key}" data-record-key="${escape(identity(meta, row))}">${escape(recordTypes[key].label)}</button>`).join('')}</div>` : ''}
-      ${table === 'artists' ? `<details data-artist-directory class="record-fieldset">
-        <summary>TVTT Artist Directory</summary><p role="status" class="save-status"></p><div data-directory-tools></div>
+      ${table === 'venues' ? imagerySection() : ''}
+      ${['artists', 'venues'].includes(table) ? `<details data-registry-directory ${table === 'artists' ? 'data-artist-directory' : ''} class="record-fieldset">
+        <summary>${table === 'venues' ? 'Publish to TVTT Scene' : 'TVTT Artist Directory'}</summary><p role="status" class="save-status"></p><div data-directory-tools></div>
         </details>` : ''}
       <dl>${fields.map(field => `<dt>${escape(titleFor(field.key))}</dt><dd>${escape(showValue(field, row[field.key]))}</dd>`).join('')}</dl>`;
-    const directory = root.querySelector('[data-artist-directory]');
+    if (table === 'venues') bindVenueImagery(row);
+    const directory = root.querySelector('[data-registry-directory]');
     directory?.addEventListener('toggle', () => {
       if (!directory.open || directory.dataset.loaded) return;
       const client = getClient();
       if (!client) return;
       directory.dataset.loaded = 'true';
-      void mountArtistDirectory(directory, client, row.id);
+      const mountDirectory = table === 'venues' ? mountVenueDirectory : mountArtistDirectory;
+      void mountDirectory(directory, client, row.id);
     });
   }
 
@@ -391,6 +425,7 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
   }
 
   function openForm(row, duplicate = false, initialValues = {}) {
+    clearVenueImagery();
     dirty = false;
     const meta = current();
     const original = duplicate ? null : row;
@@ -414,13 +449,17 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
         const renderField = field => control(field, data[field.key] ?? (!original ? field.default : null), Boolean(original));
         const controls = sectionFields.filter(field => field !== market).map(field => market && field.key === 'region'
           ? `<div class="record-field-stack">${renderField(field)}${renderField(market)}</div>` : renderField(field));
-        return `<fieldset class="record-fieldset"><legend>${escape(section)}</legend>
-          <div class="event-fields${market ? ' record-location-fields' : ''}">${controls.join('')}</div></fieldset>`;
+        const grid = `<div class="event-fields${market ? ' record-location-fields' : ''}">${controls.join('')}</div>`;
+        if (meta.collapsibleSections?.includes(section)) {
+          return `<details class="record-fieldset record-section"><summary>${escape(section)}</summary>${grid}</details>`;
+        }
+        return `<fieldset class="record-fieldset"><legend>${escape(section)}</legend>${grid}</fieldset>`;
       }).join('')}
         <div class="actions"><button type="submit" class="primary">Save record</button>
         <button type="button" data-record-action="cancel">Cancel</button></div>
         <p id="record-feedback" class="save-status" role="status"></p>
-      </form>`;
+      </form>${table === 'venues' ? original ? imagerySection() : '<p class="count">Save the venue to add imagery.</p>' : ''}`;
+    if (table === 'venues' && original) bindVenueImagery(original);
     const form = root.querySelector('form');
     for (const field of fields.filter(field => field.type === 'relation')) {
       const search = form.querySelector(`[data-relation-search="${field.key}"]`);
@@ -475,7 +514,7 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
     form.addEventListener('input', event => { if (event.target.name) dirty = true; });
     form.addEventListener('submit', event => {
       event.preventDefault();
-      if (!saving) void save(form, meta, original, fields, initial);
+      if (!saving && !venueImagery?.busy) void save(form, meta, original, fields, initial);
     });
     root.querySelector('form :is(input, select, textarea)')?.focus();
   }
@@ -584,6 +623,8 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
         && !confirm(`Save this record as ${label(changes.status).toLowerCase()}?`)) return;
     const token = version;
     saving = true;
+    const imageryPanel = root.querySelector('[data-venue-imagery]');
+    if (imageryPanel) imageryPanel.inert = true;
     feedback.textContent = 'Saving…';
     feedback.classList.remove('error');
     for (const control of form.elements) control.disabled = true;
@@ -617,6 +658,7 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
       }
     } finally {
       if (token === version) saving = false;
+      if (imageryPanel) imageryPanel.inert = false;
       for (const control of form.elements) control.disabled = false;
     }
   }
@@ -675,6 +717,7 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
       case 'new': if (table === 'events') onEventEdit(); else openForm(null); break;
       case 'cancel':
       case 'list':
+        clearVenueImagery();
         if (entryPoint.exit) entryPoint.exit();
         else renderList();
         break;

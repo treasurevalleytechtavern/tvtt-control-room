@@ -96,6 +96,31 @@ Choose **Preserve original quality** to send the source bytes when an optimized 
 
 Adjust `imageUpload.maxDimension` and `imageUpload.webpQuality` in `config.local.json` for a local installation. The hosted build uses the defaults in [`image-upload.mjs`](image-upload.mjs). If a draft transfer fails, retry while the editor stays open. If you reopen it, choose the exact prepared file from **Download optimized file**, or reselect the source using the same browser and optimization settings. The app checks the selected MIME type and byte count against the pending record before completing the upload.
 
+## Edit venue information and imagery
+
+Open **Venues**, select a venue, and choose **Edit**. The **Visitor information** section groups capacity, ages and age restrictions, drinks, seating, amenities, tickets, sound, accessibility, parking, and food. Existing address, capacity, age policy, accessibility, parking, and ticketing values remain on the same venue record. The optional notes are useful for context such as seating availability, ticket policies, or accessible entrances.
+
+Expand **Venue imagery** on a saved venue to designate a main image and add up to seven supporting images. Select an existing Media image or upload one with alt text and a credit. New uploads use the shared optimization controls and start in private Storage. Use **Replace**, **Move up**, **Move down**, or **Remove** on an image. Image choices save as you make them, separately from **Save record**. Removing a selection clears its position while keeping the Media record and venue link. Existing profile image URLs continue to appear as a fallback when no Media image is designated.
+
+Apply the [venue information migration](supabase/migrations/20261202000300_control_room_venue_information.sql) to TVTT Core before releasing the updated editor. It adds nullable visitor notes and an optional image position to existing venue asset links. Positions belong to the venue and can be reused across website destinations. The migration adds an administrator-only save function for applying replacements and order changes together. Existing media links and permissions are retained.
+
+In the venue editor, expand **Venue Page Content** to add up to three optional heading and body pairs. Use **Save record** to save them with the venue. Headings are single-line text and bodies accept multiple paragraphs, like the artist biography. Leave any unused field blank. Use these sections for supplemental content while keeping the venue description, imagery, and visitor information in their existing fields.
+
+Apply the [venue page content migration](supabase/migrations/20261202000400_control_room_venue_page_content.sql) before releasing the new section. It stores the optional text on the shared venue record. Website venue links continue to associate venues with destinations. Existing venue access policies apply to the new fields.
+
+## Publish a venue to TVTT Scene
+
+1. In **Venues**, open an active venue and expand **Publish to TVTT Scene**. Check **Include in TVTT Scene Venue Registry**, then **Save inclusion**. The first save reserves the venue's existing slug for Scene.
+2. Choose **Generate venue HTML** and review the content preview. It uses the saved venue details, official links, optional page content, visitor information, and positioned images. Media images must be published, ready, publicly reachable, and past any announcement date. Private images are omitted. The existing profile image URL is used when no Media image is designated as the main image.
+3. Choose **Download index.html**, add it at the shown path in Scene, and deploy it manually. After GitHub Pages serves the file at the listed URL, choose **Confirm page is published**. The profile and live event list become available after confirmation.
+4. Download and publish the updated `venues/sitemap.xml` after confirming or unpublishing. Regenerate and replace a page after changing the venue's content or imagery. To remove a venue, clear inclusion and save, then delete the deployed page and update the venue sitemap. Deactivation also clears publication confirmation.
+
+Apply the [venue directory migration](supabase/migrations/20261202000500_tvtt_venue_directory.sql) after the artist directory, venue information, and venue page content migrations. Its public read returns confirmed venue entries and live events from TVTT Core's already-approved event and ticket feeds. The matching website record must have the Treasure Valley Tech Tavern public domain in its **Canonical domain** or **Website URL**. Other client websites' approvals do not qualify an event for this feed.
+
+### Scene repository handoff
+
+The generated file reuses Scene's deployed `/assets/config.mjs`, `/assets/show-card.mjs`, `/assets/site.css`, and favicon. Include the `assets/scene.css` file from the Scene checkout when releasing the new layout. Place the generated file at `venues/<slug>/index.html` and the separate venue sitemap at `venues/sitemap.xml`. To make venue pages discoverable from Scene navigation, add a venue landing page and link it from Scene. A landing page can use `read_tvtt_venue_directory` without a venue ID to list confirmed venues. A sitemap reference in Scene's `robots.txt` or sitemap index can expose the venue sitemap independently of the artist sitemap.
+
 ## What to test
 
 1. Sign in and open a dashboard queue. Select a record to inspect its lineup, tickets, linked media and publication destinations.

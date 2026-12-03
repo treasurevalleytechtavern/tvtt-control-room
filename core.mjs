@@ -146,8 +146,8 @@ export async function detachRecordRelationship(client, table, row) {
   return data;
 }
 
-export async function registerPrivateAsset(client, event, upload) {
-  const { id, file, title, type, path } = upload;
+export async function registerPrivateAsset(client, owner, upload) {
+  const { id, file, title, type, path, altText, creditText, dimensions } = upload;
   if (!upload.stored) {
     const { error } = await client.storage.from('private-media').upload(path, file, { upsert: false });
     // This draft always uses the same file and a fresh UUID path. A retry can follow a lost upload response.
@@ -157,9 +157,11 @@ export async function registerPrivateAsset(client, event, upload) {
     upload.stored = true;
   }
   const asset = {
-    id, organization_id: event.organization_id, title, asset_type: type, file_name: file.name,
+    id, organization_id: owner.organization_id, title, asset_type: type, file_name: file.name,
     file_size_bytes: file.size, mime_type: file.type, storage_bucket: 'private-media',
     storage_path: path, status: 'received', publication_status: 'private',
+    ...(altText && { alt_text: altText }), ...(creditText && { credit_text: creditText }),
+    ...(dimensions && { width_px: dimensions.width, height_px: dimensions.height }),
   };
   const { error } = await client.from('assets').upsert(asset, { onConflict: 'id', ignoreDuplicates: true });
   if (error) throw new Error('The file is in private storage, but its Media record could not be confirmed. Retry from this form.');

@@ -1,4 +1,5 @@
-import { directoryUrl, profileContent, renderArtistPage, renderSitemap, spotifyTrack, validSlug } from './profile-template.mjs';
+import { directoryUrl, profileContent, publicUrl, renderArtistPage, renderSitemap, spotifyTrack, validSlug } from './profile-template.mjs';
+import { renderVenuePage, venueDirectoryUrl, venuePagePath, venueProfileContent } from './venue-profile-template.mjs';
 
 function download(name, text, mime) {
   const url = URL.createObjectURL(new Blob([text], { type: mime }));
@@ -9,7 +10,22 @@ function download(name, text, mime) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export async function mountArtistDirectory(panel, client, artistId) {
+export function mountArtistDirectory(panel, client, artistId) {
+  return mountDirectory(panel, client, 'artist', artistId);
+}
+
+export function mountVenueDirectory(panel, client, venueId) {
+  return mountDirectory(panel, client, 'venue', venueId);
+}
+
+async function mountDirectory(panel, client, type, id) {
+  const venue = type === 'venue';
+  const directoryName = venue ? 'TVTT Scene Venue Registry' : 'TVTT Artist Directory';
+  const baseUrl = venue ? venueDirectoryUrl : directoryUrl;
+  const pagePath = venue ? venuePagePath : slug => `${slug}/index.html`;
+  const sitemapPath = venue ? 'venues/sitemap.xml' : 'sitemap.xml';
+  const renderPage = venue ? renderVenuePage : renderArtistPage;
+  const renderContent = venue ? venueProfileContent : profileContent;
   const status = panel.querySelector('[role="status"]');
   const tools = panel.querySelector('[data-directory-tools]');
   let settings;
@@ -17,20 +33,29 @@ export async function mountArtistDirectory(panel, client, artistId) {
   let busy = false;
 
   async function manage(operation = 'read', changes = {}) {
-    const { data, error } = await client.rpc('manage_tvtt_artist_directory', {
-      target_artist: artistId, operation, ...changes,
+    const { data, error } = await client.rpc(`manage_tvtt_${type}_directory`, {
+      [`target_${type}`]: id, operation, ...changes,
     });
     if (error) throw error;
+    if (venue && data.profile) {
+      for (const image of data.profile.images) {
+        if (image.storage_path) {
+          image.url = client.storage.from('public-media').getPublicUrl(image.storage_path).data.publicUrl;
+        }
+        if (!publicUrl(image.url)) data.omitted_images++;
+      }
+    }
     return data;
   }
 
   function render() {
     tools.innerHTML = `<form data-operation="inclusion" class="record-fieldset">
-      <label><input type="checkbox" name="included"> Include in TVTT Artist Directory</label>
-      <label>Directory URL slug <input name="slug" maxlength="100" pattern="[a-z0-9]+(-[a-z0-9]+)*" required></label>
+      <label><input type="checkbox" name="included"> Include in ${directoryName}</label>
+      ${venue ? '' : '<label>Directory URL slug <input name="slug" maxlength="100" pattern="[a-z0-9]+(-[a-z0-9]+)*" required></label>'}
       <p>Public URL <a data-public-url target="_blank" rel="noopener noreferrer"></a></p>
       <p>Repository file <code data-repository-file></code></p>
-      <p>The slug is reserved when you save inclusion. Only Active artists with a confirmed upload appear in this directory.</p>
+      <p>${venue ? 'Saving inclusion reserves the current venue slug. Update content and images in the venue editor.'
+        : 'The slug is reserved when you save inclusion. Only Active artists with a confirmed upload appear in this directory.'}</p>
       <button type="submit">Save inclusion</button>
     </form>
     ${settings.client ? `<form data-operation="client" class="record-fieldset">
@@ -40,30 +65,33 @@ export async function mountArtistDirectory(panel, client, artistId) {
       <label>Artist client relationship start date <input type="date" name="since"></label>
       <p>Use the actual relationship start date when known. This date stays private.</p>
       <button type="submit">Save designation</button>
-    </form>` : '<p>Part of the Tavern requires a direct link to an active, managed artist organization.</p>'}
+    </form>` : venue ? '' : '<p>Part of the Tavern requires a direct link to an active, managed artist organization.</p>'}
     <div class="detail-actions">
-      <button type="button" data-directory-action="generate">Generate artist HTML</button>
+      <button type="button" data-directory-action="generate">Generate ${type} HTML</button>
       <button type="button" data-directory-action="confirm">Confirm page is published</button>
-      <button type="button" data-directory-action="sitemap">Download sitemap.xml</button>
+      <button type="button" data-directory-action="sitemap">Download ${sitemapPath}</button>
     </div>
     <p>${settings.published ? 'Publication confirmed.' : 'Publication pending.'}
       Upload the generated page to GitHub Pages and verify the public URL before confirming. Upload a fresh sitemap after confirming or unpublishing.</p>
+    ${venue && settings.omitted_images ? '<p>Some selected images are unavailable for public use and will be omitted. Review their Media visibility and URLs before generating.</p>' : ''}
     <div data-directory-output hidden>
       <div class="detail-actions">
         <button type="button" data-directory-action="download">Download index.html</button>
         <button type="button" data-directory-action="copy">Copy HTML</button>
         <button type="button" data-directory-action="preview" aria-expanded="false">Toggle content preview</button>
       </div>
-      <details><summary>View HTML</summary><label>Generated artist HTML<textarea readonly rows="6"></textarea></label></details>
+      <details><summary>View HTML</summary><label>Generated ${type} HTML<textarea readonly rows="6"></textarea></label></details>
       <div data-directory-preview class="record-fieldset" hidden></div>
     </div>
     <p>Unpublishing removes the live listing. Remove the old <code>index.html</code> from GitHub Pages and redeploy to remove the static copy.</p>`;
     const inclusion = tools.querySelector('[data-operation="inclusion"]');
     inclusion.elements.included.checked = settings.included;
     inclusion.elements.included.disabled = !settings.eligible && !settings.included;
-    inclusion.elements.slug.value = validSlug(settings.slug) ? settings.slug : '';
-    inclusion.elements.slug.readOnly = settings.slug_locked;
-    inclusion.querySelector('button').disabled = !settings.eligible && !settings.included;
+    if (!venue) {
+      inclusion.elements.slug.value = validSlug(settings.slug) ? settings.slug : '';
+      inclusion.elements.slug.readOnly = settings.slug_locked;
+    }
+    inclusion.querySelector('button').disabled = !settings.included && (!settings.eligible || (venue && !validSlug(settings.slug)));
     updatePath();
     const clientForm = tools.querySelector('[data-operation="client"]');
     if (clientForm) {
@@ -77,13 +105,13 @@ export async function mountArtistDirectory(panel, client, artistId) {
   }
 
   function updatePath() {
-    const slug = tools.querySelector('[name="slug"]').value;
+    const slug = venue ? settings.slug : tools.querySelector('[name="slug"]').value;
     const link = tools.querySelector('[data-public-url]');
     const valid = validSlug(slug);
-    link.textContent = valid ? directoryUrl + slug + '/' : 'Enter a valid slug';
+    link.textContent = valid ? baseUrl + slug + '/' : venue ? 'Set a valid slug in the venue editor' : 'Enter a valid slug';
     if (valid) link.href = link.textContent;
     else link.removeAttribute('href');
-    tools.querySelector('[data-repository-file]').textContent = valid ? slug + '/index.html' : '—';
+    tools.querySelector('[data-repository-file]').textContent = valid ? pagePath(slug) : '—';
   }
 
   async function run(operation) {
@@ -96,7 +124,7 @@ export async function mountArtistDirectory(panel, client, artistId) {
       if (panel.isConnected) status.textContent = message;
     } catch (error) {
       if (panel.isConnected) status.textContent = error.code === 'PGRST202'
-        ? 'Apply the TVTT Artist Directory migration in Supabase, then reopen this artist record.'
+        ? `Apply the ${directoryName} migration in Supabase, then reopen this ${type} record.`
         : error.message || 'The directory request failed.';
     } finally {
       busy = false;
@@ -113,9 +141,11 @@ export async function mountArtistDirectory(panel, client, artistId) {
     void run(async () => {
       if (form.dataset.operation === 'inclusion') {
         const include = form.elements.included.checked;
-        settings = await manage(include ? 'include' : 'unpublish', { page_slug: form.elements.slug.value });
+        settings = await manage(include ? 'include' : 'unpublish', venue ? {} : { page_slug: form.elements.slug.value });
         render();
-        return include ? 'Artist inclusion saved.' : 'Artist removed from the live directory. Remove their static page and upload a fresh sitemap.';
+        return include ? (venue ? 'Venue inclusion saved.' : 'Artist inclusion saved.')
+          : venue ? 'Venue removed from the live directory. Remove the static page and upload a fresh sitemap.'
+            : 'Artist removed from the live directory. Remove their static page and upload a fresh sitemap.';
       }
       settings = await manage('client', { client_approved: form.elements.approved.checked, relationship_since: form.elements.since.value || null });
       render();
@@ -131,12 +161,12 @@ export async function mountArtistDirectory(panel, client, artistId) {
         void run(async () => {
           settings = await manage();
           render();
-          if (!settings.profile) throw new Error('The artist must be Active and included.');
-          html = renderArtistPage(settings.profile);
+          if (!settings.profile) throw new Error(`The ${type} must be Active and included.`);
+          html = renderPage(settings.profile);
           const generated = tools.querySelector('[data-directory-output]');
           generated.hidden = false;
           generated.querySelector('textarea').value = html;
-          return 'HTML generated for ' + settings.slug + '/index.html.';
+          return 'HTML generated for ' + pagePath(settings.slug) + '.';
         });
         break;
       case 'download':
@@ -160,7 +190,7 @@ export async function mountArtistDirectory(panel, client, artistId) {
         preview.hidden = !preview.hidden;
         if (!preview.hidden && !preview.hasChildNodes()) {
           const content = document.createElement('template');
-          content.innerHTML = profileContent(settings.profile);
+          content.innerHTML = renderContent(settings.profile);
           content.content.querySelector('iframe')?.parentElement.remove();
           for (const icon of content.content.querySelectorAll('svg')) icon.remove();
           const brand = content.content.querySelector('.tavern-mark img');
@@ -173,6 +203,10 @@ export async function mountArtistDirectory(panel, client, artistId) {
               photo.previousElementSibling.textContent = 'Photo unavailable';
             }, { once: true });
           }
+          for (const image of content.content.querySelectorAll('.venue-photo img')) {
+            image.classList.add('draft-artwork-preview');
+            image.addEventListener('error', () => { image.closest('figure').remove(); }, { once: true });
+          }
           const title = content.content.querySelector('h1');
           const heading = document.createElement('h4');
           heading.textContent = title.textContent;
@@ -180,7 +214,7 @@ export async function mountArtistDirectory(panel, client, artistId) {
           const note = document.createElement('p');
           note.textContent = 'Content preview. Site styles and live show listings appear on the published page.';
           preview.replaceChildren(note, content.content);
-          const track = spotifyTrack(settings.profile.spotify_track_url);
+          const track = !venue && spotifyTrack(settings.profile.spotify_track_url);
           if (track) {
             const link = document.createElement('a');
             link.href = track;
@@ -194,18 +228,18 @@ export async function mountArtistDirectory(panel, client, artistId) {
         break;
       }
       case 'confirm':
-        if (!confirm('Is the generated page available at ' + directoryUrl + settings.slug + '/?')) return;
+        if (!confirm('Is the generated page available at ' + baseUrl + settings.slug + '/?')) return;
         void run(async () => {
           settings = await manage('confirm', { page_slug: settings.slug });
           render();
-          return 'Publication confirmed. Download and upload the updated sitemap.xml.';
+          return `Publication confirmed. Download and upload the updated ${sitemapPath}.`;
         });
         break;
       case 'sitemap':
         void run(async () => {
-          const { data, error } = await client.rpc('read_tvtt_artist_directory');
+          const { data, error } = await client.rpc(`read_tvtt_${type}_directory`);
           if (error) throw error;
-          download('sitemap.xml', renderSitemap(data), 'application/xml;charset=utf-8');
+          download('sitemap.xml', renderSitemap(data, baseUrl, !venue), 'application/xml;charset=utf-8');
           return 'Sitemap generated for confirmed directory pages.';
         });
         break;
@@ -215,6 +249,6 @@ export async function mountArtistDirectory(panel, client, artistId) {
   await run(async () => {
     settings = await manage();
     if (panel.isConnected) render();
-    return settings.eligible ? '' : 'Set the artist status to Active to generate or publish a page.';
+    return settings.eligible ? '' : `Set the ${type} status to Active to generate or publish a page.`;
   });
 }

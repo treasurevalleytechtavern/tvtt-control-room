@@ -60,6 +60,8 @@ const records = createRecordsWorkspace($('records'), {
   getClient: () => state.platformAdmin && state.client,
   canDetach: () => state.platformAdmin && state.canDetachRelationships,
   onChange: () => { state.recordRefresh = refreshData(); },
+  getImageUploadSettings: () => state.imageUpload,
+  assetOrigin: asset => assetBase(asset),
   onEventEdit: launchEventEditor,
   onCreateRelated: openRelatedRecord,
   isPastRecord: (table, row, now) => isHistoricalRecord(table, row, state.data, now),
