@@ -100,6 +100,14 @@ Choose **Preserve original quality** to send the source bytes when an optimized 
 
 Adjust `imageUpload.maxDimension` and `imageUpload.webpQuality` in `config.local.json` for a local installation. The hosted build uses the defaults in [`image-upload.mjs`](image-upload.mjs). If a draft transfer fails, retry while the editor stays open. If you reopen it, choose the exact prepared file from **Download optimized file**, or reselect the source using the same browser and optimization settings. The app checks the selected MIME type and byte count against the pending record before completing the upload.
 
+## Edit artists, promoters, and venues
+
+Open **Edit** to start with Details. Each section can be opened directly. When you change a field and leave it, the next section opens once the current entries are valid.
+
+**Artist imagery** and **Venue imagery** sit above the edit form. Both support a main image and up to seven supporting images. Artists also have a dedicated logo slot. Select an image from Media or upload one with alt text and a credit. Save the record first to add imagery to a new artist or venue.
+
+Apply the [artist imagery migration](supabase/migrations/20261203000100_control_room_artist_imagery.sql) before releasing the Artist imagery panel. It adds image positions to existing artist Media links and an administrator-only save function.
+
 ## Edit venue information and imagery
 
 Open **Venues**, select a venue, and choose **Edit**. The **Visitor information** section groups capacity, ages and age restrictions, drinks, seating, amenities, tickets, sound, accessibility, parking, and food. Existing address, capacity, age policy, accessibility, parking, and ticketing values remain on the same venue record. The optional notes are useful for context such as seating availability, ticket policies, or accessible entrances.

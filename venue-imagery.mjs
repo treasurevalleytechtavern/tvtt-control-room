@@ -8,9 +8,12 @@ const uploadTypes = Object.keys(eventUploadExtensions).filter(type => type.start
 const columns = 'id,title,organization_id,asset_type,alt_text,credit_text,status,storage_bucket,storage_path,mime_type,thumbnail_url,preview_url,external_url,download_url';
 const isImage = asset => asset.mime_type ? asset.mime_type.startsWith('image/') : imageTypes.has(asset.asset_type);
 const lastPosition = 7;
-const emptySlots = () => Array(lastPosition + 1).fill(null);
+const logoPosition = lastPosition + 1;
 
-export function mountVenueImagery(panel, { client, venue, loadAssets, assetOrigin, imageSettings, onUpload }) {
+export function mountRecordImagery(panel, { client, record, kind, loadAssets, assetOrigin, imageSettings, onUpload }) {
+  const artist = kind === 'artist';
+  const title = artist ? 'Artist' : 'Venue';
+  const emptySlots = () => Array(lastPosition + (artist ? 2 : 1)).fill(null);
   const status = panel.querySelector('[data-image-status]');
   const content = panel.querySelector('[data-venue-image-content]');
   const picker = panel.querySelector('[data-venue-image-picker]');
@@ -38,7 +41,7 @@ export function mountVenueImagery(panel, { client, venue, loadAssets, assetOrigi
       await operation();
     } catch (error) {
       if (!disposed) announce(error.code === 'PGRST202' || error.code === '42703' || error.code === 'PGRST204'
-        ? 'Apply the venue information migration in TVTT Core, then reload the images.' : error.message, true);
+        ? `Apply the ${kind === 'artist' ? 'artist imagery' : 'venue information'} migration in TVTT Core, then reload the images.` : error.message, true);
     } finally {
       busy = content.inert = picker.inert = false;
     }
@@ -60,9 +63,8 @@ export function mountVenueImagery(panel, { client, venue, loadAssets, assetOrigi
   }
 
   function render() {
-    const main = slots[0];
-    const supporting = slots.flatMap((entry, index) => index && entry ? [{ entry, index }] : []);
-    const legacy = httpUrl(venue.profile_image_url);
+    const supporting = slots.slice(1, lastPosition + 1).flatMap((entry, offset) =>
+      entry ? [{ entry, index: offset + 1 }] : []);
     function card(entry, index, previous, following) {
       const asset = entry.asset;
       const preview = entry.preview ? `<img src="${esc(entry.preview)}" alt="${esc(asset.alt_text || asset.title)}" loading="lazy" referrerpolicy="no-referrer">` : '';
@@ -72,8 +74,13 @@ export function mountVenueImagery(panel, { client, venue, loadAssets, assetOrigi
         <div class="actions">${action('choose', 'Replace')}${previous ? action('move', 'Move up', previous) : ''}
         ${following ? action('move', 'Move down', following) : ''}${action('remove', 'Remove')}</div></div></div>`;
     }
-    content.innerHTML = `<h4>Main image</h4>${main ? card(main, 0) : `${legacy ? `<div class="venue-image-card"><img src="${esc(legacy)}" alt="${esc(venue.name)}" loading="lazy" referrerpolicy="no-referrer"><span>Existing profile image URL</span></div>` : ''}
-      <button type="button" data-image-action="choose" data-position="0">Set main image</button>`}
+    function featured(index, heading, action, legacyUrl) {
+      const legacy = httpUrl(legacyUrl);
+      return `<h4>${heading}</h4>${slots[index] ? card(slots[index], index) : `${legacy ? `<div class="venue-image-card"><img src="${esc(legacy)}" alt="${esc(record.name)}" loading="lazy" referrerpolicy="no-referrer"><span>Existing image URL</span></div>` : ''}
+        <button type="button" data-image-action="choose" data-position="${index}">${action}</button>`}`;
+    }
+    content.innerHTML = `${artist ? featured(logoPosition, 'Logo', 'Set logo', record.logo_url) : ''}
+      ${featured(0, 'Main image', 'Set main image', record.profile_image_url)}
       <h4>Supporting images (${supporting.length}/${lastPosition})</h4>
       ${supporting.length ? `<ol class="venue-image-list">${supporting.map(({ entry, index }, i) =>
         `<li>${card(entry, index, supporting[i - 1]?.index, supporting[i + 1]?.index)}</li>`).join('')}</ol>` : ''}
@@ -81,8 +88,8 @@ export function mountVenueImagery(panel, { client, venue, loadAssets, assetOrigi
   }
 
   async function readImages() {
-    const { data, error } = await client.from('venue_assets').select(`image_position,asset:assets(${columns})`)
-      .eq('venue_id', venue.id).not('image_position', 'is', null).order('image_position');
+    const { data, error } = await client.from(`${kind}_assets`).select(`image_position,asset:assets(${columns})`)
+      .eq(`${kind}_id`, record.id).not('image_position', 'is', null).order('image_position');
     if (error) throw error;
     const next = emptySlots();
     await Promise.all(data.map(async ({ image_position, asset }) => {
@@ -99,8 +106,8 @@ export function mountVenueImagery(panel, { client, venue, loadAssets, assetOrigi
 
   const ids = entries => entries.map(entry => entry?.asset.id ?? null);
   async function saveImages(next) {
-    const { error } = await client.rpc('save_control_room_venue_images', {
-      target_venue: venue.id, expected_images: ids(slots), selected_images: ids(next),
+    const { error } = await client.rpc(`save_control_room_${kind}_images`, {
+      [`target_${kind}`]: record.id, expected_images: ids(slots), selected_images: ids(next),
     });
     if (error) throw error;
     closePicker();
@@ -109,10 +116,10 @@ export function mountVenueImagery(panel, { client, venue, loadAssets, assetOrigi
     } catch {
       loaded = false;
       content.replaceChildren();
-      announce('Venue imagery was saved. Reload images to refresh the previews.', true);
+      announce(`${title} imagery was saved. Reload images to refresh the previews.`, true);
       return;
     }
-    announce('Venue imagery saved.');
+    announce(`${title} imagery saved.`);
   }
 
   function selectImage(asset) {
@@ -139,7 +146,8 @@ export function mountVenueImagery(panel, { client, venue, loadAssets, assetOrigi
       .sort((a, b) => a.title.localeCompare(b.title));
     if (disposed) return;
     position = index;
-    picker.innerHTML = `<h4>${index === 0 ? 'Choose main image' : 'Choose supporting image'}</h4>
+    const target = index === 0 ? 'main image' : index === logoPosition ? 'logo' : 'supporting image';
+    picker.innerHTML = `<h4>Choose ${target}</h4>
       <form data-select-existing><div class="event-fields">
         <label>Search Media<input type="search" data-media-search></label>
         <label>Image from Media<select name="asset" data-media-choice required></select></label></div>
@@ -206,7 +214,7 @@ export function mountVenueImagery(panel, { client, venue, loadAssets, assetOrigi
     const form = event.target;
     if (form.matches('[data-select-existing]')) {
       const asset = choices.find(candidate => candidate.id === form.elements.asset.value);
-      if (asset) void run('Saving venue imagery…', () => selectImage(asset));
+      if (asset) void run(`Saving ${kind} imagery…`, () => selectImage(asset));
       return;
     }
     if (position === null || preparing || busy) return;
@@ -220,14 +228,15 @@ export function mountVenueImagery(panel, { client, venue, loadAssets, assetOrigi
       const preserve = form.elements.preserve.checked;
       const file = preserve || !image ? original : image.file;
       const id = crypto.randomUUID();
-      pendingUpload = { id, file, title, type: 'photo', path: `control-room/${id}.${eventUploadExtensions[file.type]}`,
+      pendingUpload = { id, file, title, type: position === logoPosition ? 'logo' : 'photo',
+        path: `control-room/${id}.${eventUploadExtensions[file.type]}`,
         altText: form.elements.altText.value.trim(), creditText: form.elements.creditText.value.trim(),
         dimensions: preserve ? image?.originalDimensions : image?.dimensions };
       for (const field of form.querySelectorAll('input')) field.disabled = true;
     }
     void run('Uploading and selecting image…', async () => {
       if (!pendingUpload.asset) {
-        pendingUpload.asset = await registerPrivateAsset(client, venue, pendingUpload);
+        pendingUpload.asset = await registerPrivateAsset(client, record, pendingUpload);
         choices.push(pendingUpload.asset);
         choices.sort((a, b) => a.title.localeCompare(b.title));
         onUpload?.();
@@ -245,23 +254,23 @@ export function mountVenueImagery(panel, { client, venue, loadAssets, assetOrigi
     if (action === 'reload') {
       closePicker();
       choices = null;
-      void run('Loading venue images…', async () => { await readImages(); announce(''); });
+      void run(`Loading ${kind} images…`, async () => { await readImages(); announce(''); });
       return;
     }
     if (action === 'choose') { void run('Loading Media…', () => openPicker(index)); return; }
     const next = [...slots];
     if (action === 'remove') {
-      if (index === 0) next[0] = null;
-      else { next.splice(index, 1); next.push(null); }
+      if (index === 0 || index === logoPosition) next[index] = null;
+      else { next.splice(index, 1); next.splice(lastPosition, 0, null); }
     } else {
       const other = Number(button.dataset.other);
       [next[index], next[other]] = [next[other], next[index]];
     }
-    void run('Saving venue imagery…', () => saveImages(next));
+    void run(`Saving ${kind} imagery…`, () => saveImages(next));
   });
 
   panel.addEventListener('toggle', () => {
-    if (panel.open && !loaded) void run('Loading venue images…', async () => { await readImages(); announce(''); });
+    if (panel.open && !loaded) void run(`Loading ${kind} images…`, async () => { await readImages(); announce(''); });
   });
   return { get busy() { return busy; }, dispose() { disposed = true; clearFile(); } };
 }

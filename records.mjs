@@ -4,7 +4,7 @@ import { compareArtistNames } from './artist-sort-v1.mjs';
 import { nextSort, sortHeader, sortTableRows } from './table-sort.mjs';
 import { httpUrl, label } from './domain.mjs';
 import { detachRecordRelationship, relationshipKeys } from './core.mjs';
-import { mountVenueImagery } from './venue-imagery.mjs';
+import { mountRecordImagery } from './venue-imagery.mjs';
 import { assetPreviewPanel, mountAssetPreview } from './media-preview.mjs';
 
 const related = {
@@ -36,6 +36,9 @@ const hiddenReadFields = new Set(['id', 'created_by', 'updated_by', 'approved_by
   'resolved_by', 'performed_by', 'storage_path', 'record_id', 'record_key', 'legacy_id']);
 const themeFields = new Set(['theme_settings', 'display_settings']);
 const assetLinkFields = new Set(['external_url', 'thumbnail_url', 'preview_url', 'download_url']);
+const directorySections = ['Details', 'Location', 'Descriptions', 'Visitor information', 'Links',
+  'Venue Page Content', 'Status and options', 'Dates and timing'];
+const imageryKinds = { artists: 'artist', venues: 'venue' };
 const canCreateReference = field => {
   const target = recordTypes[field.ref];
   return target && !target.readOnly && target.primary.length === 1 && target.primary[0] === 'id';
@@ -121,7 +124,7 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
   let tableSort;
   let entryPoint = {};
   let requested = null;
-  let venueImagery;
+  let recordImagery;
 
   const current = () => recordTypes[table];
   const isDetachable = () => canDetach() && Object.hasOwn(relationshipKeys, table);
@@ -145,28 +148,29 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
   }
 
   function canLeave() {
-    return !saving && !venueImagery?.busy && (!dirty || confirm('Discard unsaved record changes?'));
+    return !saving && !recordImagery?.busy && (!dirty || confirm('Discard unsaved record changes?'));
   }
 
-  function clearVenueImagery() {
-    venueImagery?.dispose();
-    venueImagery = null;
+  function clearImagery() {
+    recordImagery?.dispose();
+    recordImagery = null;
   }
 
-  function imagerySection() {
-    return `<details data-venue-imagery class="record-fieldset"><summary>Venue imagery</summary>
-      <p class="count">Image selections save separately from venue details. Removing a selection keeps the Media record and its links.</p>
+  function imagerySection(kind, record) {
+    return `<details data-record-imagery data-${kind}-imagery class="draft-section"><summary><strong>${label(kind)} imagery</strong></summary>
+      <div>${record ? `<p class="count">Image selections save separately from the record details. Removing a selection keeps the Media record and its links.</p>
       <p class="save-status" data-image-status role="status"></p><div data-venue-image-content></div>
       <div class="record-fieldset venue-image-picker" data-venue-image-picker hidden></div>
-      <button type="button" data-image-action="reload">Reload images</button></details>`;
+      <button type="button" data-image-action="reload">Reload images</button>` :
+      `<p class="count">Save the ${kind} to add imagery.</p>`}</div></details>`;
   }
 
-  function bindVenueImagery(row) {
-    const panel = root.querySelector('[data-venue-imagery]');
+  function bindImagery(record, kind) {
+    const panel = root.querySelector('[data-record-imagery]');
     if (!panel) return;
     const client = getClient();
-    venueImagery = mountVenueImagery(panel, {
-      client, venue: row, assetOrigin, imageSettings: getImageUploadSettings, onUpload: onChange,
+    recordImagery = mountRecordImagery(panel, {
+      client, record, kind, assetOrigin, imageSettings: getImageUploadSettings, onUpload: onChange,
       loadAssets: fields => fetchRows(client, 'assets', fields, null, ['id']),
     });
   }
@@ -181,7 +185,7 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
   }
 
   function reset() {
-    clearVenueImagery();
+    clearImagery();
     version++;
     dirty = false;
     includePast = false;
@@ -197,7 +201,7 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
 
   async function show(next = table, target, context = null, message = '', entry = {}) {
     if (!getClient() || !recordTypes[next]) return;
-    clearVenueImagery();
+    clearImagery();
     const token = ++version;
     if (next !== table || context?.key !== filter?.key) {
       includePast = false;
@@ -323,7 +327,7 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
   }
 
   function openRecord(row, message = '') {
-    clearVenueImagery();
+    clearImagery();
     dirty = false;
     const meta = current();
     const fields = meta.fields.filter(field => !hiddenReadFields.has(field.key) && row[field.key] != null);
@@ -342,12 +346,12 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
       ${table === 'assets' ? assetPreviewPanel() : ''}
       ${related[table] ? `<div class="record-related" aria-label="Related records">${related[table].map(key =>
         `<button type="button" data-record-action="related" data-related="${key}" data-record-key="${escape(identity(meta, row))}">${escape(recordTypes[key].label)}</button>`).join('')}</div>` : ''}
-      ${table === 'venues' ? imagerySection() : ''}
+      ${imageryKinds[table] ? imagerySection(imageryKinds[table], row) : ''}
       ${['artists', 'venues'].includes(table) ? `<details data-registry-directory ${table === 'artists' ? 'data-artist-directory' : ''} class="record-fieldset">
         <summary>${table === 'venues' ? 'Publish to TVTT Scene' : 'TVTT Artist Directory'}</summary><p role="status" class="save-status"></p><div data-directory-tools></div>
         </details>` : ''}
       <dl>${fields.map(field => `<dt>${escape(titleFor(field.key))}</dt><dd>${escape(showValue(field, row[field.key]))}</dd>`).join('')}</dl>`;
-    if (table === 'venues') bindVenueImagery(row);
+    if (imageryKinds[table]) bindImagery(row, imageryKinds[table]);
     if (table === 'assets') mountAssetPreview(root.querySelector('[data-media-file]'), getClient(), row, assetOrigin(row));
     const directory = root.querySelector('[data-registry-directory]');
     directory?.addEventListener('toggle', () => {
@@ -428,7 +432,7 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
   }
 
   function openForm(row, duplicate = false, initialValues = {}) {
-    clearVenueImagery();
+    clearImagery();
     dirty = false;
     const meta = current();
     const original = duplicate ? null : row;
@@ -440,34 +444,41 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
     if (duplicate && data[meta.title]) data[meta.title] += ' (copy)';
     const fields = meta.fields.filter(field => !field.readOnly && field.key !== filter?.key
       && !(original && meta.primary.includes(field.key)));
-    const sections = [...new Set(fields.map(field => field.section || 'Details'))];
+    const progressive = ['artists', 'promoters', 'venues'].includes(table);
+    const availableSections = new Set(fields.map(field => field.section || 'Details'));
+    const sections = progressive
+      ? [...new Set([...directorySections, ...availableSections])].filter(section => availableSections.has(section))
+      : [...availableSections];
+    const imageryKind = imageryKinds[table];
     const recordLabel = escape(entryPoint.label || 'record');
     root.querySelector('#records-content').innerHTML = `<h2>${original ? 'Edit' : duplicate ? 'Duplicate' : 'New'} ${recordLabel}</h2>
       ${duplicate ? '<p>Copies create a new record. Related records are added separately.</p>' : ''}
       ${table === 'assets' && original ? assetPreviewPanel() : ''}
       ${table === 'events' || table === 'event_publications' ? '<p>Approval and timing can affect what is visible on websites. New records start private or in draft by default.</p>' : ''}
       ${fields.some(field => field.type === 'datetime') ? `<p class="count">Date and time inputs use ${escape(localZone)}.</p>` : ''}
-      <form id="record-form">${sections.map(section => {
+      ${imageryKind ? imagerySection(imageryKind, original) : ''}
+      <form id="record-form">${sections.map((section, index) => {
         const sectionFields = fields.filter(field => (field.section || 'Details') === section);
         const market = sectionFields.some(field => field.key === 'region') && sectionFields.find(field => field.key === 'market');
         const renderField = field => control(field, data[field.key] ?? (!original ? field.default : null), Boolean(original));
         const controls = sectionFields.filter(field => field !== market).map(field => market && field.key === 'region'
           ? `<div class="record-field-stack">${renderField(field)}${renderField(market)}</div>` : renderField(field));
         const grid = `<div class="event-fields${market ? ' record-location-fields' : ''}">${controls.join('')}</div>`;
-        if (meta.collapsibleSections?.includes(section)) {
-          return `<details class="record-fieldset record-section"><summary>${escape(section)}</summary>${grid}</details>`;
+        if (progressive) {
+          return `<details class="draft-section" data-record-section ${index === 0 ? 'open' : ''}>
+            <summary><strong>${escape(section)}</strong></summary><div>${grid}</div></details>`;
         }
         return `<fieldset class="record-fieldset"><legend>${escape(section)}</legend>${grid}</fieldset>`;
       }).join('')}
         <div class="actions"><button type="submit" class="primary">Save record</button>
         <button type="button" data-record-action="cancel">Cancel</button></div>
         <p id="record-feedback" class="save-status" role="status"></p>
-      </form>${table === 'venues' ? original ? imagerySection() : '<p class="count">Save the venue to add imagery.</p>' : ''}`;
-    if (table === 'venues' && original) bindVenueImagery(original);
+      </form>`;
+    if (imageryKind && original) bindImagery(original, imageryKind);
     if (table === 'assets' && original) {
       mountAssetPreview(root.querySelector('[data-media-file]'), getClient(), original, assetOrigin(original));
     }
-    const form = root.querySelector('form');
+    const form = root.querySelector('#record-form');
     for (const field of fields.filter(field => field.type === 'relation')) {
       const search = form.querySelector(`[data-relation-search="${field.key}"]`);
       const select = form.elements.namedItem(field.key);
@@ -519,11 +530,27 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
       });
     }
     form.addEventListener('input', event => { if (event.target.name) dirty = true; });
+    if (progressive) {
+      const advanced = new WeakSet();
+      form.addEventListener('change', event => {
+        const section = event.target.closest('[data-record-section]');
+        const next = section?.nextElementSibling;
+        if (!event.target.name || !next?.matches('[data-record-section]') || advanced.has(section)) return;
+        const fields = section.querySelectorAll('input[name], select[name], textarea[name]');
+        if ([...fields].some(field => !field.validity.valid)) return;
+        advanced.add(section);
+        next.open = true;
+      });
+      form.addEventListener('invalid', event => {
+        const section = event.target.closest('[data-record-section]');
+        if (section) section.open = true;
+      }, true);
+    }
     form.addEventListener('submit', event => {
       event.preventDefault();
-      if (!saving && !venueImagery?.busy) void save(form, meta, original, fields, initial);
+      if (!saving && !recordImagery?.busy) void save(form, meta, original, fields, initial);
     });
-    root.querySelector('form :is(input, select, textarea)')?.focus();
+    form.querySelector(':is(input, select, textarea)')?.focus();
   }
 
   function control(field, value, editing) {
@@ -630,7 +657,7 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
         && !confirm(`Save this record as ${label(changes.status).toLowerCase()}?`)) return;
     const token = version;
     saving = true;
-    const imageryPanel = root.querySelector('[data-venue-imagery]');
+    const imageryPanel = root.querySelector('[data-record-imagery]');
     if (imageryPanel) imageryPanel.inert = true;
     feedback.textContent = 'Saving…';
     feedback.classList.remove('error');
@@ -724,7 +751,7 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
       case 'new': if (table === 'events') onEventEdit(); else openForm(null); break;
       case 'cancel':
       case 'list':
-        clearVenueImagery();
+        clearImagery();
         if (entryPoint.exit) entryPoint.exit();
         else renderList();
         break;
