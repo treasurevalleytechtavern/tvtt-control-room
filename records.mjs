@@ -40,6 +40,8 @@ const assetLinkFields = new Set(['external_url', 'thumbnail_url', 'preview_url',
 const directorySections = ['Details', 'Location', 'Descriptions', 'Visitor information', 'Links',
   'Venue Page Content', 'Status and options', 'Dates and timing'];
 const imageryKinds = { artists: 'artist', venues: 'venue' };
+const treasureValleyCities = ['Boise', 'Meridian', 'Nampa', 'Caldwell'];
+const treasureValleyLocation = { region: 'Idaho', country: 'United States', market: 'Treasure Valley' };
 const canCreateReference = field => {
   const target = recordTypes[field.ref];
   return target && !target.readOnly && target.primary.length === 1 && target.primary[0] === 'id';
@@ -122,6 +124,26 @@ function configureArtistMedia(form) {
   }
   for (const field of [channel, video, spotify]) field.addEventListener('input', update);
   update();
+}
+
+function configureTreasureValleyCity(form) {
+  const preset = form.querySelector('[data-treasure-valley-city]');
+  if (!preset) return;
+  const { city } = form.elements;
+  const location = Object.entries(treasureValleyLocation).map(([key, value]) => [form.elements.namedItem(key), value]);
+  function reflectLocation() {
+    preset.value = treasureValleyCities.includes(city.value) && location.every(([input, value]) => input.value === value)
+      ? city.value : '';
+  }
+  for (const input of [city, ...location.map(([input]) => input)]) input.addEventListener('input', reflectLocation);
+  preset.addEventListener('change', () => {
+    if (!treasureValleyCities.includes(preset.value)) return;
+    city.value = preset.value;
+    for (const [input, value] of location) input.value = value;
+    city.dispatchEvent(new Event('input', { bubbles: true }));
+    city.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  reflectLocation();
 }
 
 export function createRecordsWorkspace(root, { getClient, getScope, canDetach, onChange, onEventEdit, onCreateRelated, isPastRecord,
@@ -479,7 +501,10 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
         const renderField = field => control(field, data[field.key] ?? (!original ? field.default : null), Boolean(original));
         const controls = sectionFields.filter(field => field !== market).map(field => market && field.key === 'region'
           ? `<div class="record-field-stack">${renderField(field)}${renderField(market)}</div>` : renderField(field));
-        const grid = `<div class="event-fields${market ? ' record-location-fields' : ''}">${controls.join('')}</div>`;
+        const cityPreset = progressive && section === 'Location' ? `<label>Treasure Valley city
+          <select data-treasure-valley-city><option value="">Choose a city</option>
+          ${treasureValleyCities.map(city => `<option>${escape(city)}</option>`).join('')}</select></label>` : '';
+        const grid = `<div class="event-fields${market ? ' record-location-fields' : ''}">${cityPreset}${controls.join('')}</div>`;
         if (progressive) {
           return `<details class="draft-section" data-record-section ${index === 0 ? 'open' : ''}>
             <summary><strong>${escape(section)}</strong></summary><div>${grid}</div></details>`;
@@ -532,6 +557,7 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
     }
     const initial = new FormData(form);
     if (table === 'artists') configureArtistMedia(form);
+    configureTreasureValleyCity(form);
     if (!original && form.elements.namedItem('slug')) {
       const slug = form.elements.namedItem('slug');
       const name = form.elements.namedItem(meta.title);
