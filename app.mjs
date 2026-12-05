@@ -1053,7 +1053,8 @@ function scenePublicationCell(registry, row) {
     <a href="${escape(url)}" target="_blank" rel="noopener noreferrer" data-scene-page="${escape(row.id)}"
       aria-label="Open Scene page for ${escape(row.name)}">Open Scene page</a>
     ${badge(page.published ? 'published' : 'pending')}
-    ${!page.published && row.activity_status === 'active' ? `<button type="button" data-confirm-scene="${escape(row.id)}"
+    ${!page.published && (row.activity_status === 'active' ||
+      (registry === 'artists' && ['inactive', 'hiatus', 'disbanded'].includes(row.activity_status))) ? `<button type="button" data-confirm-scene="${escape(row.id)}"
       aria-label="Confirm published for ${escape(row.name)}" ${pendingSceneConfirmations.has(key) ? 'disabled' : ''}>
       Confirm published</button>` : ''}
   </div>`;

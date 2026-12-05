@@ -87,7 +87,7 @@ async function mountDirectory(panel, client, type, id, onPublicationChange) {
       <p>Public URL <a data-public-url target="_blank" rel="noopener noreferrer"></a></p>
       <p>Repository file <code data-repository-file></code></p>
       <p>${venue ? 'Saving inclusion reserves the current venue slug. Update content and images in the venue editor.'
-        : 'The slug is reserved when you save inclusion. Only Active artists with a confirmed upload appear in this directory.'}</p>
+        : 'Saving inclusion reserves the slug. Confirmed profiles appear in the main list or under Inactive bands based on the activity status.'}</p>
       <button type="submit">Save inclusion</button>
     </form>
     ${settings.client ? `<form data-operation="client" class="record-fieldset">
@@ -275,6 +275,7 @@ async function mountDirectory(panel, client, type, id, onPublicationChange) {
   await run(async () => {
     settings = await manage();
     if (panel.isConnected) render();
+    if (!venue && !settings.eligible) return 'Set the artist status to Active, Inactive, Hiatus, or Disbanded to publish a profile.';
     return settings.eligible ? '' : `Set the ${type} status to Active to generate or publish a page.`;
   });
 }

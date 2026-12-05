@@ -64,10 +64,19 @@ export function photo(artist, { eager = false } = {}) {
     `<img class="artist-image" src="${escapeHtml(url)}" alt="${escapeHtml(alt)}" ${eager ? 'fetchpriority="high"' : 'loading="lazy"'} decoding="async" referrerpolicy="no-referrer">` : ''}</div>`;
 }
 
+export const artistActivityLabel = artist => {
+  switch (artist.activity_status) {
+    case 'hiatus': return 'On hiatus';
+    case 'inactive': return 'Inactive';
+    case 'disbanded': return 'Disbanded';
+    default: return '';
+  }
+};
+
 export function artistMeta(artist, showRegion = false) {
   const classification = { local: 'Local Artist', touring: 'Touring Artist', unclassified: 'Unclassified' }[artist.classification];
   const location = [artist.city, artist.country].filter(Boolean).join(', ');
-  return `<ul class="artist-meta">${[classification, location, showRegion && artist.region].filter(Boolean)
+  return `<ul class="artist-meta">${[artistActivityLabel(artist), classification, location, showRegion && artist.region].filter(Boolean)
     .map(value => `<li>${escapeHtml(value)}</li>`).join('')}</ul>`;
 }
 
