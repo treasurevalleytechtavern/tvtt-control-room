@@ -59,8 +59,9 @@ export function designation(artist) {
 
 export function photo(artist, { eager = false } = {}) {
   const url = publicUrl(artist.profile_image_url);
+  const alt = artist.profile_image_alt_text?.trim() || artist.name;
   return `<div class="artist-photo"><div class="photo-fallback">${url ? '' : '<span>Photo unavailable</span>'}</div>${url ?
-    `<img class="artist-image" src="${escapeHtml(url)}" alt="${escapeHtml(artist.name)}" ${eager ? 'fetchpriority="high"' : 'loading="lazy"'} decoding="async" referrerpolicy="no-referrer">` : ''}</div>`;
+    `<img class="artist-image" src="${escapeHtml(url)}" alt="${escapeHtml(alt)}" ${eager ? 'fetchpriority="high"' : 'loading="lazy"'} decoding="async" referrerpolicy="no-referrer">` : ''}</div>`;
 }
 
 export function artistMeta(artist, showRegion = false) {
@@ -195,7 +196,7 @@ export function renderArtistPage(artist) {
 <meta property="og:type" content="profile"><meta property="og:title" content="${title}">
 <meta property="og:description" content="${escapeHtml(excerpt)}"><meta property="og:url" content="${canonical}">
 <meta property="og:image" content="${escapeHtml(image || siteUrl + 'assets/scene-social.png')}">
-<meta property="og:image:alt" content="${escapeHtml(image ? artist.name : 'Scene Treasure Valley')}">
+<meta property="og:image:alt" content="${escapeHtml(image ? artist.profile_image_alt_text?.trim() || artist.name : 'Scene Treasure Valley')}">
 <link rel="icon" href="/assets/scene.favicon.png" type="image/png"><link rel="stylesheet" href="/assets/site.css">
 <link rel="stylesheet" href="/assets/scene.css">
 <script type="application/ld+json">${JSON.stringify(schema).replace(/</g, '\\u003c')}</script>

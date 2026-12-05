@@ -112,6 +112,8 @@ After applying the [artist directory storage images migration](supabase/migratio
 
 Set **Profile image credit** in Links for artist, venue, and promoter records. When a published Main image already has a Media credit, that image-specific credit takes precedence. For event artwork, set **Artwork credit** during upload or edit the credit on the Media record. Apply the [profile image credits migration](supabase/migrations/20261204000200_profile_image_credits.sql) after the Storage image migration to enable the new record fields.
 
+Enter **Profile image alt text** directly below the credit. Alt text on the selected Media image takes precedence. Apply the [profile image alt text migration](supabase/migrations/20261204000300_profile_image_alt_text.sql) before releasing the field.
+
 Keep the artist’s channel in **YouTube URL**. When Spotify is blank, **YouTube video URL** can feature a video or playlist. **Spotify track URL** appears when Spotify is filled in. Apply the [artist YouTube video URL migration](supabase/migrations/20261204000000_artist_youtube_video_url.sql) before releasing these fields.
 
 ## Edit venue information and imagery
