@@ -13,6 +13,7 @@ import { createMyAccount } from './my-account.mjs';
 import { readEmailLink } from './auth-flow.mjs';
 import { compareArtistNames } from './artist-sort-v1.mjs';
 import { bindTableSort, nextSort, sortHeader, sortTableRows } from './table-sort.mjs';
+import { confirmScenePublication, readScenePublications, sceneDirectoryUrl } from './artist-directory.mjs';
 
 const $ = id => document.getElementById(id);
 const escapes = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -40,6 +41,8 @@ try {
 const datedScreens = { events: 'events', publishing: 'event_publications', media: 'assets', tours: 'tours', tasks: 'tasks' };
 const relatedRecordEditors = new Map();
 const pendingMediaChanges = new Map();
+const sceneRegistries = ['artists', 'venues'];
+const pendingSceneConfirmations = new Set();
 const state = {
   client: null, user: null, platformAdmin: false, generation: 0, request: null, data: null,
   administratorStatus: 'checking', memberships: null, clientOrganizations: null, organizationAccessFailed: false,
@@ -52,6 +55,7 @@ const state = {
   accessDirectoryRequest: null,
   displayNameEdit: null,
   clientEvents: [], clientEventRequest: null, clientEditorWork: null,
+  scenePublications: {}, sceneNotice: null,
 };
 const myAccount = createMyAccount($('my-account'), user => {
   if (state.user?.id !== user?.id) return;
@@ -63,6 +67,7 @@ const records = createRecordsWorkspace($('records'), {
   getClient: () => state.platformAdmin && state.client,
   canDetach: () => state.platformAdmin && state.canDetachRelationships,
   onChange: () => { state.recordRefresh = refreshData(); },
+  onPublicationChange: updateScenePublication,
   getImageUploadSettings: () => state.imageUpload,
   assetOrigin: asset => assetBase(asset),
   onEventEdit: launchEventEditor,
@@ -369,6 +374,10 @@ function clearWorkspace() {
   stopMediaThumbnails?.();
   stopMediaThumbnails = undefined;
   pendingMediaChanges.clear();
+  pendingSceneConfirmations.clear();
+  state.scenePublications = {};
+  state.sceneNotice = null;
+  $('scene-publication').value = '';
   mediaChangeMessage('');
   $('artist-events').close();
   $('artist-events-content').replaceChildren();
@@ -859,12 +868,21 @@ async function refreshData() {
   render();
   renderAccount();
   try {
-    const [raw, canDetachRelationships, memberships] = await Promise.all([
+    const [raw, canDetachRelationships, memberships, scenePublications] = await Promise.all([
       readWorkspace(state.client, controller.signal), supportsRelationshipDetach(state.client),
       readAccountMemberships(state.client, state.user.id, controller.signal).catch(() => null),
+      Promise.all(sceneRegistries.map(async registry => {
+        try {
+          const pages = await readScenePublications(state.client, registry, controller.signal);
+          return [registry, { pages }];
+        } catch (error) {
+          return [registry, { error: error.message || 'Scene publication status is unavailable.' }];
+        }
+      })).then(Object.fromEntries),
     ]);
     if (controller.signal.aborted) return;
     state.data = buildWorkspace(raw);
+    state.scenePublications = scenePublications;
     state.canDetachRelationships = canDetachRelationships;
     state.memberships = memberships && new Map(memberships.map(row => [row.organization_id, row]));
     const clients = state.data.organizations.filter(row => row.organization_type !== 'studio')
@@ -1026,6 +1044,80 @@ function table(title, rows, fields, emptyMessage, sort, priority) {
     </div>${shown < rows.length ? '<p class="table-heading"><button type="button" id="show-more">Show more</button></p>' : ''}`;
 }
 
+function scenePublicationCell(registry, row) {
+  const page = state.scenePublications[registry]?.pages?.get(row.id);
+  const url = sceneDirectoryUrl(registry, page?.slug);
+  if (!url) return '—';
+  const key = `${registry}:${row.id}`;
+  return `<div class="actions scene-directory-actions">
+    <a href="${escape(url)}" target="_blank" rel="noopener noreferrer" data-scene-page="${escape(row.id)}"
+      aria-label="Open Scene page for ${escape(row.name)}">Open Scene page</a>
+    ${badge(page.published ? 'published' : 'pending')}
+    ${!page.published && row.activity_status === 'active' ? `<button type="button" data-confirm-scene="${escape(row.id)}"
+      aria-label="Confirm published for ${escape(row.name)}" ${pendingSceneConfirmations.has(key) ? 'disabled' : ''}>
+      Confirm published</button>` : ''}
+  </div>`;
+}
+
+function updateScenePublication(registry, id, settings) {
+  if (!state.platformAdmin) return;
+  const pages = state.scenePublications[registry]?.pages;
+  if (settings.included) pages?.set(id, { slug: settings.slug, published: settings.published });
+  else pages?.delete(id);
+  if (state.request) void refreshData();
+}
+
+async function confirmScenePage(button) {
+  const registry = state.screen;
+  if (!state.platformAdmin || !sceneRegistries.includes(registry)) return;
+  const id = button.dataset.confirmScene;
+  const page = state.scenePublications[registry]?.pages?.get(id);
+  const url = sceneDirectoryUrl(registry, page?.slug);
+  const key = `${registry}:${id}`;
+  if (!url || page.published || pendingSceneConfirmations.has(key) || !confirm(`Is the generated page available at ${url}?`)) return;
+  const generation = state.generation;
+  pendingSceneConfirmations.add(key);
+  button.disabled = true;
+  const scroll = button.closest('.table-wrap').scrollLeft;
+  state.sceneNotice = { registry, message: 'Confirming publication…' };
+  renderScenePublicationStatus();
+  try {
+    const settings = await confirmScenePublication(state.client, registry, id, page.slug);
+    if (generation !== state.generation) return;
+    updateScenePublication(registry, id, settings);
+    state.sceneNotice = { registry, message: 'Page confirmed published.' };
+  } catch (error) {
+    if (generation === state.generation) {
+      state.sceneNotice = { registry, message: error.message || 'The page could not be confirmed.', error: true };
+    }
+  } finally {
+    if (generation === state.generation) {
+      pendingSceneConfirmations.delete(key);
+      if (state.screen === registry) {
+        const restoreFocus = document.activeElement === document.body || document.activeElement === button;
+        render();
+        const table = $('results').querySelector('.table-wrap');
+        if (table) table.scrollLeft = scroll;
+        if (restoreFocus) ($('results').querySelector(`[data-scene-page="${CSS.escape(id)}"]`) || $('scene-publication'))
+          .focus({ preventScroll: true });
+      }
+    }
+  }
+}
+
+function renderScenePublicationStatus() {
+  const registry = state.screen;
+  const directoryView = sceneRegistries.includes(registry);
+  const settings = state.scenePublications[registry];
+  const notice = state.sceneNotice?.registry === registry ? state.sceneNotice : null;
+  const feedback = $('scene-publication-status');
+  $('scene-publication-label').hidden = !directoryView;
+  $('scene-publication').disabled = !settings?.pages;
+  feedback.textContent = notice?.message || settings?.error || '';
+  feedback.classList.toggle('error', notice ? Boolean(notice.error) : Boolean(settings?.error));
+  feedback.hidden = !directoryView || !feedback.textContent;
+}
+
 function renderDashboard(scope) {
   const queues = dashboard(scope);
   const buttons = Object.entries(queueNames).map(([key, name]) =>
@@ -1130,6 +1222,7 @@ function recordList(scope) {
             return count ? `<button type="button" class="record-link" data-artist-events="${escape(row.id)}"
               aria-label="View events for ${escape(row.name)}">${count} ${count === 1 ? 'event' : 'events'}</button>` : '—';
           }, row => scope.appearancesByArtist.get(row.id)?.length || 0)] : []),
+          ...(sceneRegistries.includes(state.screen) ? [field('Scene directory', row => scenePublicationCell(state.screen, row))] : []),
           field('Links', row => [link(row.website_url, 'Website'), link(row.instagram_url, 'Instagram'),
             link(row.facebook_url, 'Facebook'), link(row.tiktok_url, 'TikTok'), link(row.spotify_url, 'Spotify')].filter(Boolean).join(' · ') || '—'),
         ],
@@ -1180,10 +1273,13 @@ function renderList(scope) {
     replaceOptions(region, [option('', 'All regions'), ...regions.map(([key, name]) => option(key, name))], region.value);
   }
   const localVenuesOnly = venues && $('venue-local').checked;
+  const scenePages = state.scenePublications[state.screen]?.pages;
+  const sceneFilter = scenePages && $('scene-publication').value;
   const terms = $('search').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const filtered = rows.filter(row => (!status || !filter.value || status(row) === filter.value)
     && (!venues || !region.value || venueRegion(row) === region.value)
     && (!localVenuesOnly || isTvttLocalVenue(row))
+    && (!sceneFilter || scenePages.get(row.id)?.published === (sceneFilter === 'published'))
     && terms.every(term => search(row).toLowerCase().includes(term)));
   filtered.sort((a, b) => {
     const aName = name(a) || '';
@@ -1213,6 +1309,7 @@ function render() {
   stopMediaThumbnails?.();
   stopMediaThumbnails = undefined;
   const [title, description] = screenInfo[state.screen];
+  renderScenePublicationStatus();
   $('media-change-status').hidden = state.screen !== 'media' || !$('media-change-status').textContent;
   $('screen-title').textContent = title;
   $('screen-description').textContent = description;
@@ -2255,6 +2352,8 @@ $('navigation').addEventListener('click', event => {
   if (!button) return;
   if (state.screen === 'records' && !records.canLeave()) return;
   if (state.screen !== button.dataset.screen) $('include-past-items').checked = false;
+  if (state.screen !== button.dataset.screen) $('scene-publication').value = '';
+  if (state.screen !== button.dataset.screen) state.sceneNotice = null;
   if (button.dataset.screen === 'records') {
     state.returnScreen = null;
     state.returnEvent = null;
@@ -2285,6 +2384,7 @@ $('results').addEventListener('click', event => {
   if (button.dataset.artistEvents) openArtistEvents(button.dataset.artistEvents);
   if (button.dataset.manage) openManagement(button.dataset.manage, button.dataset.recordId, button.dataset.recordMode);
   if (button.dataset.viewAsset) openAsset(button.dataset.viewAsset);
+  if (button.dataset.confirmScene) void confirmScenePage(button);
   if (button.dataset.queue) {
     state.queue = button.dataset.queue;
     state.limit = tableLimit;
@@ -2318,7 +2418,7 @@ $('artist-events-content').addEventListener('click', event => {
   const button = event.target.closest('[data-event]');
   if (button) openEvent(button.dataset.event);
 });
-for (const id of ['search', 'filter', 'sort', 'include-past', 'include-past-items', 'include-inactive-sites', 'venue-region', 'venue-local']) {
+for (const id of ['search', 'filter', 'sort', 'include-past', 'include-past-items', 'include-inactive-sites', 'venue-region', 'venue-local', 'scene-publication']) {
   $(id).addEventListener(id === 'search' ? 'input' : 'change', () => {
     if (id === 'sort') state.tableSort.delete(tableSortKey());
     state.limit = tableLimit;

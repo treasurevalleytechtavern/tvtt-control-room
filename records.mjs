@@ -147,7 +147,7 @@ function configureTreasureValleyCity(form) {
 }
 
 export function createRecordsWorkspace(root, { getClient, getScope, canDetach, onChange, onEventEdit, onCreateRelated, isPastRecord,
-  getImageUploadSettings, assetOrigin }) {
+  getImageUploadSettings, assetOrigin, onPublicationChange }) {
   let table = 'events';
   let filter = null;
   let version = 0;
@@ -398,7 +398,10 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
       if (!client) return;
       directory.dataset.loaded = 'true';
       const mountDirectory = table === 'venues' ? mountVenueDirectory : mountArtistDirectory;
-      void mountDirectory(directory, client, row.id);
+      const registry = table;
+      void mountDirectory(directory, client, row.id, settings => {
+        if (directory.isConnected) onPublicationChange?.(registry, row.id, settings);
+      });
     });
   }
 

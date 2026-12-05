@@ -130,6 +130,8 @@ Apply the [venue page content migration](supabase/migrations/20261202000400_cont
 
 ## Publish a venue to TVTT Scene
 
+The **Artists** and **Venues** lists have a **Scene directory** filter. Choose **Pending publication** to see included records that still need confirmation. Use **Open Scene page** to check a page, then **Confirm published** from the same row. Apply the [Scene publication queue migration](supabase/migrations/20261204000400_control_room_scene_publication_queue.sql) to enable the list controls.
+
 1. In **Venues**, open an active venue and expand **Publish to TVTT Scene**. Check **Include in TVTT Scene Venue Registry**, then **Save inclusion**. The first save reserves the venue's existing slug for Scene.
 2. Choose **Generate venue HTML** and review the content preview. It uses the saved venue details, official links, optional page content, visitor information, and positioned images. Media images must be published, ready, publicly reachable, and past any announcement date. Private images are omitted. The existing profile image URL is used when no Media image is designated as the main image.
 3. Choose **Download index.html**, add it at the shown path in Scene, and deploy it manually. After GitHub Pages serves the file at the listed URL, choose **Confirm page is published**. The profile and live event list become available after confirmation.

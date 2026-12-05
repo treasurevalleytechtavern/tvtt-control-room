@@ -158,6 +158,11 @@
             <label>Search <input id="search" type="search" placeholder="Search records"></label>
             <label id="filter-label">Status <select id="filter"></select></label>
             <label id="sort-label">Sort <select id="sort"></select></label>
+            <label id="scene-publication-label" hidden>Scene directory <select id="scene-publication">
+              <option value="">All publication states</option>
+              <option value="pending">Pending publication</option>
+              <option value="published">Published</option>
+            </select></label>
             <label id="venue-region-label" hidden>Region <select id="venue-region"></select></label>
             <label id="venue-local-label" class="checkbox" hidden><input id="venue-local" type="checkbox"> Local to TVTT</label>
             <label id="past-label" class="checkbox"><input id="include-past" type="checkbox"> Include past events</label>
@@ -165,6 +170,7 @@
             <label id="inactive-sites-label" class="checkbox" hidden><input id="include-inactive-sites" type="checkbox"> Include inactive sites</label>
           </div>
           <p id="media-change-status" class="save-status" role="status" hidden></p>
+          <p id="scene-publication-status" class="save-status" role="status" hidden></p>
           <div id="results"></div>
           <section id="admin-submissions" class="client-submissions" aria-label="Client submissions" hidden>
             <div class="actions"><label>Client for new submission <select data-admin-submission-organization></select></label>

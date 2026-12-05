@@ -1,6 +1,35 @@
 import { artistPagePath, directoryUrl, profileContent, publicUrl, renderArtistPage, renderSitemap, validSlug } from './profile-template.mjs';
 import { renderVenuePage, venueDirectoryUrl, venuePagePath, venueProfileContent } from './venue-profile-template.mjs';
 
+export function sceneDirectoryUrl(registry, slug) {
+  if (!validSlug(slug)) return '';
+  return (registry === 'venues' ? venueDirectoryUrl : directoryUrl) + slug + '/';
+}
+
+export async function readScenePublications(client, registry, signal) {
+  const pages = new Map();
+  let cursor = null;
+  while (true) {
+    const { data, error } = await client.rpc('read_control_room_scene_publications', {
+      registry, after_record: cursor,
+    }).abortSignal(signal);
+    if (error?.code === 'PGRST202') throw new Error('The Scene publication filter needs the TVTT Core migration.');
+    if (error) throw error;
+    for (const page of data) pages.set(page.record_id, page);
+    if (data.length < 250) return pages;
+    cursor = data.at(-1).record_id;
+  }
+}
+
+export async function confirmScenePublication(client, registry, id, slug) {
+  const type = registry === 'venues' ? 'venue' : 'artist';
+  const { data, error } = await client.rpc(`manage_tvtt_${type}_directory`, {
+    [`target_${type}`]: id, operation: 'confirm', page_slug: slug,
+  });
+  if (error) throw error;
+  return data;
+}
+
 function download(name, text, mime) {
   const url = URL.createObjectURL(new Blob([text], { type: mime }));
   const link = document.createElement('a');
@@ -10,15 +39,15 @@ function download(name, text, mime) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function mountArtistDirectory(panel, client, artistId) {
-  return mountDirectory(panel, client, 'artist', artistId);
+export function mountArtistDirectory(panel, client, artistId, onPublicationChange) {
+  return mountDirectory(panel, client, 'artist', artistId, onPublicationChange);
 }
 
-export function mountVenueDirectory(panel, client, venueId) {
-  return mountDirectory(panel, client, 'venue', venueId);
+export function mountVenueDirectory(panel, client, venueId, onPublicationChange) {
+  return mountDirectory(panel, client, 'venue', venueId, onPublicationChange);
 }
 
-async function mountDirectory(panel, client, type, id) {
+async function mountDirectory(panel, client, type, id, onPublicationChange) {
   const venue = type === 'venue';
   const directoryName = venue ? 'TVTT Scene Venue Registry' : 'TVTT Artist Directory';
   const baseUrl = venue ? venueDirectoryUrl : directoryUrl;
@@ -145,6 +174,7 @@ async function mountDirectory(panel, client, type, id) {
       if (form.dataset.operation === 'inclusion') {
         const include = form.elements.included.checked;
         settings = await manage(include ? 'include' : 'unpublish', venue ? {} : { page_slug: form.elements.slug.value });
+        onPublicationChange?.(settings);
         render();
         return include ? (venue ? 'Venue inclusion saved.' : 'Artist inclusion saved.')
           : venue ? 'Venue removed from the live directory. Remove the static page and upload a fresh sitemap.'
@@ -226,6 +256,7 @@ async function mountDirectory(panel, client, type, id) {
         if (!confirm('Is the generated page available at ' + baseUrl + settings.slug + '/?')) return;
         void run(async () => {
           settings = await manage('confirm', { page_slug: settings.slug });
+          onPublicationChange?.(settings);
           render();
           return `Publication confirmed. Download and upload the updated ${sitemapPath}.`;
         });
