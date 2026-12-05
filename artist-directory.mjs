@@ -37,13 +37,16 @@ async function mountDirectory(panel, client, type, id) {
       [`target_${type}`]: id, operation, ...changes,
     });
     if (error) throw error;
-    if (venue && data.profile) {
-      for (const image of data.profile.images) {
+    const { profile } = data;
+    if (venue && profile) {
+      for (const image of profile.images) {
         if (image.storage_path) {
           image.url = client.storage.from('public-media').getPublicUrl(image.storage_path).data.publicUrl;
         }
         if (!publicUrl(image.url)) data.omitted_images++;
       }
+    } else if (profile?.profile_image_path) {
+      profile.profile_image_url = client.storage.from('public-media').getPublicUrl(profile.profile_image_path).data.publicUrl;
     }
     return data;
   }

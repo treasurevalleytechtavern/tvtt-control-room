@@ -108,6 +108,8 @@ Open **Edit** to start with Details. Each section can be opened directly. When y
 
 Apply the [artist imagery migration](supabase/migrations/20261203000100_control_room_artist_imagery.sql) before releasing the Artist imagery panel. It adds image positions to existing artist Media links and an administrator-only save function.
 
+After applying the [artist directory storage images migration](supabase/migrations/20261204000100_artist_directory_storage_images.sql), Scene and the artist HTML export use the selected **Main image** when its Media status is **Ready** and its release is **Published**. Existing profile image URLs remain a fallback.
+
 Keep the artist’s channel in **YouTube URL**. When Spotify is blank, **YouTube video URL** can feature a video or playlist. **Spotify track URL** appears when Spotify is filled in. Apply the [artist YouTube video URL migration](supabase/migrations/20261204000000_artist_youtube_video_url.sql) before releasing these fields.
 
 ## Edit venue information and imagery
