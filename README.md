@@ -110,6 +110,8 @@ Apply the [artist imagery migration](supabase/migrations/20261203000100_control_
 
 After applying the [artist directory storage images migration](supabase/migrations/20261204000100_artist_directory_storage_images.sql), Scene and the artist HTML export use the selected **Main image** when its Media status is **Ready** and its release is **Published**. Existing profile image URLs remain a fallback.
 
+Set **Profile image credit** in Links for artist, venue, and promoter records. When a published Main image already has a Media credit, that image-specific credit takes precedence. For event artwork, set **Artwork credit** during upload or edit the credit on the Media record. Apply the [profile image credits migration](supabase/migrations/20261204000200_profile_image_credits.sql) after the Storage image migration to enable the new record fields.
+
 Keep the artist’s channel in **YouTube URL**. When Spotify is blank, **YouTube video URL** can feature a video or playlist. **Spotify track URL** appears when Spotify is filled in. Apply the [artist YouTube video URL migration](supabase/migrations/20261204000000_artist_youtube_video_url.sql) before releasing these fields.
 
 ## Edit venue information and imagery

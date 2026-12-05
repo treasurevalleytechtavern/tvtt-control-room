@@ -300,6 +300,8 @@ label.image-upload-option input { width: auto; }
 .record-fieldset .event-fields label, .record-fieldset .relation-field { min-width: 0; }
 .record-location-fields { grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); }
 .record-field-stack { display: grid; gap: .65rem; min-width: 0; }
+.profile-image { margin: .5rem 0; }
+.profile-image figcaption { color: var(--muted); font-size: .875rem; }
 .record-url-help { position: relative; display: grid; gap: .25rem; min-width: 0; }
 .record-url-heading { display: flex; align-items: center; gap: .4rem; }
 .record-help-trigger {

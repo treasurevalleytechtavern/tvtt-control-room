@@ -336,7 +336,7 @@ export function eventUploadPath(eventId, assetId, mime) {
   return `control-room/event-drafts/${eventId}/${assetId}.${eventUploadExtensions[mime]}`;
 }
 
-export async function finishEventUpload(client, eventId, id, file) {
+export async function finishEventUpload(client, eventId, id, file, creditText) {
   const path = eventUploadPath(eventId, id, file.type);
   const { data: asset, error: metadataError } = await client.from('assets').select('id,status,file_size_bytes')
     .eq('id', id).eq('storage_bucket', 'private-media').eq('storage_path', path).maybeSingle();
@@ -348,7 +348,8 @@ export async function finishEventUpload(client, eventId, id, file) {
   if (error && String(error.statusCode) !== '409' && error.error !== 'Duplicate') {
     throw new Error('The event was saved. This file has not uploaded yet.');
   }
-  const result = await client.from('assets').update({ status: 'received' }).eq('id', id)
+  const credit = creditText?.trim();
+  const result = await client.from('assets').update({ status: 'received', ...(credit && { credit_text: credit }) }).eq('id', id)
     .eq('storage_bucket', 'private-media').eq('storage_path', path).eq('status', 'needed').select('id').maybeSingle();
   if (result.error || !result.data) throw new Error('The upload was received. Retry to confirm its Media status.');
 }

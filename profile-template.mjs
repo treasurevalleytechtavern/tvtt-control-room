@@ -132,7 +132,10 @@ function youtubeSection(artist) {
 
 export function profileContent(artist) {
   const bio = (artist.biography || artist.short_description || '').trim();
-  return `<section class="profile-hero">${photo(artist, { eager: true })}
+  const image = photo(artist, { eager: true });
+  const credit = publicUrl(artist.profile_image_url) && artist.profile_image_credit?.trim();
+  return `<section class="profile-hero">${credit ? `<figure class="artist-credited-photo">${image}
+    <figcaption class="image-credit">${escapeHtml(credit)}</figcaption></figure>` : image}
     <div class="profile-heading"><h1>${escapeHtml(artist.name)}</h1>${artistMeta(artist, true)}${genres(artist)}
     ${designation(artist)}${artist.part_of_the_tavern ? `<p class="tavern-explanation">${designationText}</p>` : ''}
     ${artistLinkMarkup(artist)}</div></section>

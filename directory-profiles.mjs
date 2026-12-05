@@ -80,14 +80,17 @@ export function createDirectoryProfiles(dialog, { getClient, onAdminEdit, onSave
     }
     const picture = httpUrl(data.fields.profile_image_url) || httpUrl(data.fields.logo_url);
     const fields = definitions.filter(field => field.key !== 'name' && data.fields[field.key]);
-    const facts = fields.filter(field => !field.key.endsWith('_url') && !longProfileFields.has(field.key));
+    const facts = fields.filter(field => field.key !== 'profile_image_credit'
+      && !field.key.endsWith('_url') && !longProfileFields.has(field.key));
     const descriptions = fields.filter(field => longProfileFields.has(field.key));
     const links = fields.filter(field => field.key.endsWith('_url')).flatMap(field => {
       const url = httpUrl(data.fields[field.key]);
       return url ? [`<li><a class="button-link" href="${esc(url)}" target="_blank" rel="noopener noreferrer">
         ${esc(fieldLabel(field))} <span aria-hidden="true">↗</span></a></li>`] : [];
     });
-    body.innerHTML = (picture ? `<img class="draft-artwork-preview" src="${esc(picture)}" alt="" referrerpolicy="no-referrer">` : '')
+    const credit = httpUrl(data.fields.profile_image_url) && data.fields.profile_image_credit?.trim();
+    body.innerHTML = (picture ? `<figure class="profile-image"><img class="draft-artwork-preview" src="${esc(picture)}" alt="" referrerpolicy="no-referrer">
+      ${credit ? `<figcaption>${esc(credit)}</figcaption>` : ''}</figure>` : '')
       + (facts.length ? `<dl class="profile-facts">${facts.map(field =>
         `<div><dt>${esc(fieldLabel(field))}</dt><dd>${esc(data.fields[field.key])}</dd></div>`).join('')}</dl>` : '')
       + descriptions.map(field => `<section class="profile-description"><h3>${esc(fieldLabel(field))}</h3>

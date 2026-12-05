@@ -478,7 +478,9 @@ export function createEventEditor(dialog, { getClient, getScope, getSetupProject
         const artworkFields = upload && work.proposal ? grid(
           input('artwork', 'asset_type', 'Artwork type', upload.asset_type, { choices: ['flyer','social_graphic','photo','logo','document','other'], row: row.asset_id }),
           input('artwork', 'alt_text', 'Image alt text', upload.alt_text, { row: row.asset_id }),
-          input('artwork', 'credit_text', 'Artwork credit', upload.credit_text, { row: row.asset_id })) : '';
+          input('artwork', 'credit_text', 'Artwork credit', upload.credit_text, { row: row.asset_id }))
+          : upload?.mime_type?.startsWith('image/')
+            ? grid(input('artwork', 'credit_text', 'Artwork credit', upload.credit_text, { row: row.asset_id })) : '';
         const fields = grid(work.proposal ? '' : field('media', row, 'usage_role', 'Usage role'),
           field('media', row, 'is_primary', work.proposal ? 'Primary artwork' : 'Primary for this role', { type: 'checkbox' }));
         return item('media', row, upload?.title || asset?.title || 'Attached asset',
@@ -988,7 +990,7 @@ export function createEventEditor(dialog, { getClient, getScope, getSetupProject
     }
     const payload = work.proposal
       ? serializeSubmission(work.draft, work.snapshot, [...work.newUploads.values()])
-      : serializeEventDraft(work.draft, work.snapshot, [...work.newUploads.values()]);
+      : serializeEventDraft(work.draft, work.snapshot, [...work.newUploads.values()].map(({ credit_text, ...upload }) => upload));
     if (work.proposal) {
       const partialTimes = [...work.dateTimes].filter(([, parts]) => parts.incomplete);
       if (partialTimes.length) payload.time_parts = Object.fromEntries(partialTimes
@@ -1024,7 +1026,7 @@ export function createEventEditor(dialog, { getClient, getScope, getSetupProject
       for (const [id, file] of work.files) {
         say(`Uploading ${++uploaded} of ${total} · ${file.name}…`);
         if (work.proposal) await submissions.upload(work, id, file);
-        else await finishEventUpload(work.client, work.id, id, file);
+        else await finishEventUpload(work.client, work.id, id, file, work.newUploads.get(id)?.credit_text);
         if (!isCurrent(work)) return;
         work.files.delete(id);
       }

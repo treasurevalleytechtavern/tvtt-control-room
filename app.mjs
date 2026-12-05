@@ -1862,6 +1862,7 @@ function beginAssetEdit(action) {
       <img class="draft-artwork-preview" alt="Selected upload preview" hidden>
     </div>
     <label>Title<input name="title" type="text" required></label>
+    <label>Artwork credit<input name="creditText" type="text"></label>
     <label>Asset type<select name="type"><option value="flyer">Flyer</option><option value="photo">Photo</option>
       <option value="logo">Logo</option><option value="social_graphic">Social graphic</option><option value="document">Document</option></select></label>`
     : `<label>Search media<input name="search" type="search"></label><label>Asset<select name="asset" required></select></label>`;
@@ -1901,8 +1902,9 @@ function beginAssetEdit(action) {
         return;
       }
       const id = crypto.randomUUID();
-      draft.upload = { id, file, title, type: values.get('type'), path: `control-room/${id}.${extension}` };
-      for (const key of ['file', 'title', 'type', 'preserveOriginal']) form.elements[key].disabled = true;
+      draft.upload = { id, file, title, type: values.get('type'), path: `control-room/${id}.${extension}`,
+        creditText: values.get('creditText').trim() };
+      for (const key of ['file', 'title', 'type', 'preserveOriginal', 'creditText']) form.elements[key].disabled = true;
     }
     await saveInspectorDraft(form, draft, () => attachAssetFromForm(draft, values.get('asset')),
       'Asset attached to this event.', action);
