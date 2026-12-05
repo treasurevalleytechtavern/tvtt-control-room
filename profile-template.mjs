@@ -90,7 +90,7 @@ export function spotifyArtistSection(artist) {
         allow="encrypted-media; fullscreen; picture-in-picture" loading="lazy"></iframe></section>`;
 }
 
-function youtubePlayer(value) {
+export function youtubePlayer(value) {
   const link = publicUrl(value);
   if (!link) return null;
   const url = new URL(link);
@@ -121,7 +121,7 @@ function youtubePlayer(value) {
 }
 
 function youtubeSection(artist) {
-  const player = youtubePlayer(artist.youtube_url);
+  const player = artist.youtube_url && (youtubePlayer(artist.youtube_video_url) || youtubePlayer(artist.youtube_url));
   if (!player) return '';
   return `<section class="profile-section youtube-section"><h2>Watch on YouTube</h2>
       <iframe class="youtube" title="${escapeHtml(artist.name)} on YouTube" src="${player.src}"

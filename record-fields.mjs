@@ -66,6 +66,7 @@ export const recordTypes = {
     {"key":"facebook_url","type":"url","section":"Links"},
     {"key":"tiktok_url","type":"url","section":"Links"},
     {"key":"youtube_url","type":"url","section":"Links"},
+    {"key":"youtube_video_url","type":"url","section":"Links"},
     {"key":"spotify_url","type":"url","section":"Links"},
     {"key":"spotify_track_url","type":"url","section":"Links"},
     {"key":"apple_music_url","type":"url","section":"Links"},

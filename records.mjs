@@ -6,6 +6,7 @@ import { httpUrl, label } from './domain.mjs';
 import { detachRecordRelationship, relationshipKeys } from './core.mjs';
 import { mountRecordImagery } from './venue-imagery.mjs';
 import { assetPreviewPanel, mountAssetPreview } from './media-preview.mjs';
+import { youtubePlayer } from './profile-template.mjs';
 
 const related = {
   events: ['event_artists', 'ticket_links', 'event_genres', 'event_promoters', 'event_tours',
@@ -56,7 +57,9 @@ const escape = value => String(value ?? '').replace(/[&<>"']/g, char => chars[ch
 const titleFor = key => ({ organization_id: 'Client', info_url: 'Event information URL',
   is_primary: 'Primary', is_public: 'Public', url: 'URL', seo_title: 'SEO title',
   primary_asset_id: 'Primary asset override', assigned_to: 'Assignee', default_age_policy: 'Ages and age restrictions',
-  ticketing_url: 'Ticketing URL', youtube_url: 'YouTube URL', page_heading_1: 'Heading 1', page_body_1: 'Body 1', page_heading_2: 'Heading 2',
+  ticketing_url: 'Ticketing URL', youtube_url: 'YouTube URL', youtube_video_url: 'YouTube video URL',
+  spotify_url: 'Spotify URL', spotify_track_url: 'Spotify track URL',
+  page_heading_1: 'Heading 1', page_body_1: 'Body 1', page_heading_2: 'Heading 2',
   page_body_2: 'Body 2', page_heading_3: 'Heading 3', page_body_3: 'Body 3' })[key] || label(key.replace(/_id$/, ''));
 const localZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const identity = (meta, row) => JSON.stringify(meta.primary.map(key => row[key]));
@@ -106,6 +109,19 @@ function displayError(error) {
 
 function selectFields(meta) {
   return [...new Set([...meta.primary, ...meta.fields.map(field => field.key)])].join(',');
+}
+
+function configureArtistMedia(form) {
+  const { youtube_url: channel, youtube_video_url: video, spotify_url: spotify, spotify_track_url: track } = form.elements;
+  function update() {
+    const hasSpotify = Boolean(spotify.value.trim());
+    video.closest('label').hidden = video.disabled = hasSpotify || !channel.value.trim();
+    track.closest('label').hidden = track.disabled = !hasSpotify;
+    video.setCustomValidity(video.disabled || !video.value || youtubePlayer(video.value)
+      ? '' : 'Enter a YouTube video or playlist URL.');
+  }
+  for (const field of [channel, video, spotify]) field.addEventListener('input', update);
+  update();
 }
 
 export function createRecordsWorkspace(root, { getClient, getScope, canDetach, onChange, onEventEdit, onCreateRelated, isPastRecord,
@@ -515,6 +531,7 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
       });
     }
     const initial = new FormData(form);
+    if (table === 'artists') configureArtistMedia(form);
     if (!original && form.elements.namedItem('slug')) {
       const slug = form.elements.namedItem('slug');
       const name = form.elements.namedItem(meta.title);
@@ -571,9 +588,16 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
       ${themeFields.has(field.key) ? '<span class="count">Enter a JSON object.</span>' : ''}
       <textarea name="${name}" rows="3"${required}>${escape(displayed)}</textarea></label>`;
     const relative = table === 'assets' && assetLinkFields.has(field.key);
-    const hint = relative ? 'HTTPS URL or a path starting with / on the client site.'
-      : table === 'artists' && field.key === 'youtube_url'
-        ? 'A video or playlist URL will show a player when the artist has no Spotify link.' : '';
+    if (table === 'artists' && field.key === 'youtube_url') {
+      return `<div class="record-url-help">
+        <div class="record-url-heading"><label for="artist-youtube-url">YouTube URL</label>
+          <button type="button" class="record-help-trigger" aria-label="About YouTube URLs" aria-describedby="artist-youtube-help">i</button>
+        </div>
+        <span id="artist-youtube-help" role="tooltip">With no Spotify link, a video or playlist in YouTube video URL adds a player to the profile.</span>
+        <input id="artist-youtube-url" name="${name}" type="url" value="${escape(displayed)}">
+      </div>`;
+    }
+    const hint = relative ? 'HTTPS URL or a path starting with / on the client site.' : '';
     return `<label>${prompt}${hint ? `<span class="count">${escape(hint)}</span>` : ''}
       <input name="${name}" type="${relative ? 'text' : field.type === 'datetime' ? 'datetime-local' : field.type}"${required}
       value="${escape(displayed)}"${field.pattern ? ` pattern="${field.pattern}"` : ''}${field.min !== undefined ? ` min="${field.min}"` : ''}
@@ -585,7 +609,7 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
     const changes = {};
     for (const field of fields) {
       const raw = formData.get(field.key);
-      if (original && initial.get(field.key) === raw) continue;
+      if (raw === null || (original && initial.get(field.key) === raw)) continue;
       const value = raw.trim();
       if (!value && field.required && (original || !field.databaseDefault)) throw new Error(`${titleFor(field.key)} is required.`);
       if (!value) {
@@ -664,7 +688,8 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
     if (imageryPanel) imageryPanel.inert = true;
     feedback.textContent = 'Saving…';
     feedback.classList.remove('error');
-    for (const control of form.elements) control.disabled = true;
+    const controls = [...form.elements].filter(control => !control.disabled);
+    for (const control of controls) control.disabled = true;
     try {
       const relation = getClient().from(table);
       let mutation = original ? relation.update(changes) : relation.insert(changes);
@@ -696,7 +721,7 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
     } finally {
       if (token === version) saving = false;
       if (imageryPanel) imageryPanel.inert = false;
-      for (const control of form.elements) control.disabled = false;
+      for (const control of controls) control.disabled = false;
     }
   }
 
