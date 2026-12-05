@@ -1,4 +1,4 @@
-import { directoryUrl, profileContent, publicUrl, renderArtistPage, renderSitemap, spotifyTrack, validSlug } from './profile-template.mjs';
+import { artistPagePath, directoryUrl, profileContent, publicUrl, renderArtistPage, renderSitemap, validSlug } from './profile-template.mjs';
 import { renderVenuePage, venueDirectoryUrl, venuePagePath, venueProfileContent } from './venue-profile-template.mjs';
 
 function download(name, text, mime) {
@@ -22,7 +22,7 @@ async function mountDirectory(panel, client, type, id) {
   const venue = type === 'venue';
   const directoryName = venue ? 'TVTT Scene Venue Registry' : 'TVTT Artist Directory';
   const baseUrl = venue ? venueDirectoryUrl : directoryUrl;
-  const pagePath = venue ? venuePagePath : slug => `${slug}/index.html`;
+  const pagePath = venue ? venuePagePath : artistPagePath;
   const sitemapPath = venue ? 'venues/sitemap.xml' : 'sitemap.xml';
   const renderPage = venue ? renderVenuePage : renderArtistPage;
   const renderContent = venue ? venueProfileContent : profileContent;
@@ -214,15 +214,6 @@ async function mountDirectory(panel, client, type, id) {
           const note = document.createElement('p');
           note.textContent = 'Content preview. Site styles and live show listings appear on the published page.';
           preview.replaceChildren(note, content.content);
-          const track = !venue && spotifyTrack(settings.profile.spotify_track_url);
-          if (track) {
-            const link = document.createElement('a');
-            link.href = track;
-            link.target = '_blank';
-            link.rel = 'noopener noreferrer';
-            link.textContent = 'Open featured Spotify track';
-            preview.append(link);
-          }
         }
         button.setAttribute('aria-expanded', String(!preview.hidden));
         break;
