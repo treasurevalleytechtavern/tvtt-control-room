@@ -36,7 +36,9 @@ const platforms = [
 
 function artistLinks(artist) {
   return platforms.flatMap(([field, label, icon, hosts]) => {
-    const url = icon === 'spotify' ? spotifyArtistUrl(artist[field]) : publicUrl(artist[field]);
+    const value = artist[field];
+    const url = icon === 'spotify' ? spotifyArtistUrl(value)
+      : icon === 'youtube' ? youtubePlayer(value)?.href || publicUrl(value) : publicUrl(value);
     if (!url) return [];
     const host = new URL(url).hostname;
     if (hosts && !hosts.some(domain => host === domain || host.endsWith('.' + domain))) return [];
@@ -88,6 +90,46 @@ export function spotifyArtistSection(artist) {
         allow="encrypted-media; fullscreen; picture-in-picture" loading="lazy"></iframe></section>`;
 }
 
+function youtubePlayer(value) {
+  const link = publicUrl(value);
+  if (!link) return null;
+  const url = new URL(link);
+  const path = url.pathname.replace(/\/$/, '');
+  const embedHost = 'https://www.youtube-nocookie.com/embed/';
+  const youtubeHost = 'https://www.youtube.com';
+  const standardHosts = ['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com'];
+  const embedHosts = ['youtube-nocookie.com', 'www.youtube-nocookie.com'];
+  let video;
+  let playlist;
+  if (url.host === 'youtu.be') {
+    video = path.slice(1);
+  } else if (standardHosts.includes(url.host)) {
+    if (path === '/watch') video = url.searchParams.get('v');
+    else if (path === '/playlist' || path === '/embed/videoseries') playlist = url.searchParams.get('list');
+    else video = path.match(/^\/(?:shorts|live|embed)\/([^/]+)$/)?.[1];
+  } else if (embedHosts.includes(url.host)) {
+    if (path === '/embed/videoseries') playlist = url.searchParams.get('list');
+    else video = path.match(/^\/embed\/([^/]+)$/)?.[1];
+  }
+  if (video && /^[A-Za-z0-9_-]{11}$/.test(video)) {
+    return { src: embedHost + video, href: youtubeHost + '/watch?v=' + video };
+  }
+  if (playlist && /^[A-Za-z0-9_-]{10,128}$/.test(playlist)) {
+    return { src: embedHost + 'videoseries?list=' + playlist, href: youtubeHost + '/playlist?list=' + playlist };
+  }
+  return null;
+}
+
+function youtubeSection(artist) {
+  const player = youtubePlayer(artist.youtube_url);
+  if (!player) return '';
+  return `<section class="profile-section youtube-section"><h2>Watch on YouTube</h2>
+      <iframe class="youtube" title="${escapeHtml(artist.name)} on YouTube" src="${player.src}"
+        width="560" height="315" loading="lazy" allow="encrypted-media; picture-in-picture; fullscreen"
+        allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>
+      <a href="${player.href}">Open on YouTube</a></section>`;
+}
+
 export function profileContent(artist) {
   const bio = (artist.biography || artist.short_description || '').trim();
   return `<section class="profile-hero">${photo(artist, { eager: true })}
@@ -96,7 +138,7 @@ export function profileContent(artist) {
     ${artistLinkMarkup(artist)}</div></section>
     ${bio ? `<section class="profile-section"><h2>About ${escapeHtml(artist.name)}</h2>${bio.split(/\n\s*\n/).map(paragraph =>
       `<p class="bio">${escapeHtml(paragraph.trim())}</p>`).join('')}</section>` : ''}
-    ${spotifyArtistSection(artist)}`;
+    ${spotifyArtistSection(artist) || youtubeSection(artist)}`;
 }
 
 export function artistMastheadMarkup({ directory = false } = {}) {

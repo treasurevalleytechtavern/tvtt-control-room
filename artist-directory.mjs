@@ -191,7 +191,8 @@ async function mountDirectory(panel, client, type, id) {
         if (!preview.hidden && !preview.hasChildNodes()) {
           const content = document.createElement('template');
           content.innerHTML = renderContent(settings.profile);
-          content.content.querySelector('iframe')?.parentElement.remove();
+          content.content.querySelector('.spotify-section iframe')?.parentElement.remove();
+          content.content.querySelector('.youtube-section iframe')?.remove();
           for (const icon of content.content.querySelectorAll('svg')) icon.remove();
           const brand = content.content.querySelector('.tavern-mark img');
           if (brand) brand.src = './assets/tvtt-circle-logo.png';

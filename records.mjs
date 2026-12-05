@@ -56,7 +56,7 @@ const escape = value => String(value ?? '').replace(/[&<>"']/g, char => chars[ch
 const titleFor = key => ({ organization_id: 'Client', info_url: 'Event information URL',
   is_primary: 'Primary', is_public: 'Public', url: 'URL', seo_title: 'SEO title',
   primary_asset_id: 'Primary asset override', assigned_to: 'Assignee', default_age_policy: 'Ages and age restrictions',
-  ticketing_url: 'Ticketing URL', page_heading_1: 'Heading 1', page_body_1: 'Body 1', page_heading_2: 'Heading 2',
+  ticketing_url: 'Ticketing URL', youtube_url: 'YouTube URL', page_heading_1: 'Heading 1', page_body_1: 'Body 1', page_heading_2: 'Heading 2',
   page_body_2: 'Body 2', page_heading_3: 'Heading 3', page_body_3: 'Body 3' })[key] || label(key.replace(/_id$/, ''));
 const localZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const identity = (meta, row) => JSON.stringify(meta.primary.map(key => row[key]));
@@ -571,7 +571,10 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
       ${themeFields.has(field.key) ? '<span class="count">Enter a JSON object.</span>' : ''}
       <textarea name="${name}" rows="3"${required}>${escape(displayed)}</textarea></label>`;
     const relative = table === 'assets' && assetLinkFields.has(field.key);
-    return `<label>${prompt}${relative ? '<span class="count">HTTPS URL or a path starting with / on the client site.</span>' : ''}
+    const hint = relative ? 'HTTPS URL or a path starting with / on the client site.'
+      : table === 'artists' && field.key === 'youtube_url'
+        ? 'A video or playlist URL will show a player when the artist has no Spotify link.' : '';
+    return `<label>${prompt}${hint ? `<span class="count">${escape(hint)}</span>` : ''}
       <input name="${name}" type="${relative ? 'text' : field.type === 'datetime' ? 'datetime-local' : field.type}"${required}
       value="${escape(displayed)}"${field.pattern ? ` pattern="${field.pattern}"` : ''}${field.min !== undefined ? ` min="${field.min}"` : ''}
       ${field.max !== undefined ? ` max="${field.max}"` : ''}${['number','time','datetime'].includes(field.type) ? ` step="${field.step || 'any'}"` : ''}></label>`;
