@@ -14,6 +14,7 @@ import { readEmailLink } from './auth-flow.mjs';
 import { compareArtistNames } from './artist-sort-v1.mjs';
 import { bindTableSort, nextSort, sortHeader, sortTableRows } from './table-sort.mjs';
 import { confirmScenePublication, readScenePublications, sceneDirectoryUrl } from './artist-directory.mjs';
+import { createResearchWorkbench } from './research-workbench.mjs';
 
 const $ = id => document.getElementById(id);
 const escapes = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -73,6 +74,19 @@ const records = createRecordsWorkspace($('records'), {
   onEventEdit: launchEventEditor,
   onCreateRelated: openRelatedRecord,
   isPastRecord: (table, row, now) => isHistoricalRecord(table, row, state.data, now),
+});
+const research = createResearchWorkbench($('research-workbench'), {
+  getContext: () => state.platformAdmin && { client: state.client, scope: state.scope, project: state.projectRef, directory: state.data },
+  onHandoff: (table, draft) => {
+    if (!state.platformAdmin || state.screen !== 'research') return;
+    if (table === 'events') launchEventEditor(draft.target.id, { research: draft });
+    else openManagement(table, draft.target.id, draft.target.id ? 'edit' : 'new', null, draft);
+  },
+  onInspect: (table, id) => {
+    if (!state.platformAdmin || state.screen !== 'research') return;
+    if (table === 'events') launchEventEditor(id);
+    else openManagement(table, id);
+  },
 });
 const unifiedEditor = createEventEditor($('unified-event-editor'), {
   getClient: () => state.platformAdmin && state.client,
@@ -155,6 +169,7 @@ const screenInfo = {
   venues: ['Venues', 'Venues owned by active clients appear first.'],
   promoters: ['Promoters', 'Shared promoter registry across all clients.'],
   genres: ['Genres', 'Manage shared genres and their parent genres.'],
+  research: ['Research Workbench', 'Prepare research packets and review proposed changes privately.'],
   tours: ['Tours', 'Tour dates and publication status.'],
   tasks: ['Tasks', 'Operational work and due dates.'],
   records: ['Manage records', 'Create and edit records and manage their related information across TVTT Core.'],
@@ -371,6 +386,7 @@ async function archiveClientEvent(organization, button) {
 }
 
 function clearWorkspace() {
+  research.reset();
   stopMediaThumbnails?.();
   stopMediaThumbnails = undefined;
   pendingMediaChanges.clear();
@@ -1321,6 +1337,8 @@ function render() {
   const managing = state.screen === 'records';
   const managingAccess = state.screen === 'access';
   const reviewing = state.screen === 'submissions';
+  const researching = state.screen === 'research';
+  $('research-workbench').hidden = !researching;
   $('admin-submissions').hidden = !reviewing;
   $('client').disabled = !state.data || managing || managingAccess;
   const managed = managedScreens[state.screen];
@@ -1330,16 +1348,16 @@ function render() {
   if (managing && state.returnScreen) {
     $('back-to-screen').textContent = state.returnEvent ? 'Back to event' : `Back to ${screenInfo[state.returnScreen][0]}`;
   }
-  $('controls').hidden = !state.data || state.screen === 'dashboard' || managing || managingAccess || reviewing;
+  $('controls').hidden = !state.data || state.screen === 'dashboard' || managing || managingAccess || reviewing || researching;
   $('records').hidden = !managing;
-  $('results').hidden = managing || managingAccess || reviewing;
+  $('results').hidden = managing || managingAccess || reviewing || researching;
   $('access-management').hidden = !managingAccess;
   $('past-label').hidden = state.screen !== 'events';
   $('past-items-label').hidden = state.screen === 'events' || !datedScreens[state.screen];
   $('past-items-caption').textContent = state.screen === 'media' ? 'Include past and archived items' : 'Include past items';
   $('inactive-sites-label').hidden = state.screen !== 'websites';
   $('venue-region-label').hidden = $('venue-local-label').hidden = state.screen !== 'venues';
-  if (!state.data || managing || managingAccess || reviewing) return;
+  if (!state.data || managing || managingAccess || reviewing || researching) return;
   const scope = inClientScope(state.data, state.scope);
   $('results').innerHTML = state.screen === 'dashboard' ? renderDashboard(scope) : renderList(scope);
   if (state.screen === 'media') {
@@ -1585,7 +1603,7 @@ function openAsset(id, returnEvent = null) {
   mountAssetPreview($('inspector-content').querySelector('[data-media-file]'), state.client, asset, assetBase(asset));
 }
 
-function openManagement(table, id, mode, context = null) {
+function openManagement(table, id, mode, context = null, researchDraft = null) {
   if (!state.platformAdmin) return;
   if (table === 'events' && (mode === 'new' || mode === 'edit')) {
     launchEventEditor(id);
@@ -1600,8 +1618,9 @@ function openManagement(table, id, mode, context = null) {
   state.screen = 'records';
   render();
   const entry = mode ? {
-    mode, exit: returnFromRecords, organizationId: context ? context.organizationId : state.scope,
-    label: context ? eventEditors[table] : managedScreens[state.returnScreen]?.[1],
+    mode, exit: returnFromRecords, organizationId: researchDraft ? researchDraft.scope : context ? context.organizationId : state.scope,
+    label: context ? eventEditors[table] : researchDraft ? managedScreens[table]?.[1] : managedScreens[state.returnScreen]?.[1],
+    ...(researchDraft && { researchDraft, initialValues: { name: researchDraft.target.name, ...researchDraft.values } }),
   } : {};
   void records.show(table, id ? { id } : undefined, context, '', entry);
   $('screen-title').focus();
@@ -2118,7 +2137,7 @@ $('inspector').addEventListener('close', () => {
   clearEventDraft();
 });
 window.addEventListener('beforeunload', event => {
-  if (!state.eventDraft?.dirty && !records.hasDraft() && !unifiedEditor.hasDraft() && !clientWorkspace.hasDraft()) return;
+  if (!state.eventDraft?.dirty && !records.hasDraft() && !unifiedEditor.hasDraft() && !clientWorkspace.hasDraft() && !research.hasDraft()) return;
   event.preventDefault();
   event.returnValue = '';
 });
@@ -2228,6 +2247,7 @@ $('open-my-account').addEventListener('click', () => {
 });
 
 $('sign-out').addEventListener('click', async event => {
+  if (research.hasDraft() && !confirm('Sign out and discard unsaved Research Workbench changes?')) return;
   const button = event.currentTarget;
   button.disabled = true;
   try {
@@ -2326,6 +2346,7 @@ $('refresh').addEventListener('click', () => {
   if (state.screen === 'records') void records.reload();
   else if (state.screen === 'access') void loadAccessDirectory();
   else if (state.screen === 'submissions') void clientWorkspace.loadAdmin(state.scope);
+  else if (state.screen === 'research') void research.refreshShared();
   else void refreshData();
 });
 $('new-screen-record').addEventListener('click', () => openManagement(managedScreens[state.screen]?.[0], undefined, 'new'));
@@ -2373,6 +2394,7 @@ $('navigation').addEventListener('click', event => {
   render();
   if (state.screen === 'access') void loadAccessDirectory();
   if (state.screen === 'submissions') void clientWorkspace.loadAdmin(state.scope);
+  if (state.screen === 'research') void research.refreshShared();
   $('screen-title').focus();
 });
 $('results').addEventListener('change', event => {

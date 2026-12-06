@@ -1,0 +1,22 @@
+# Research Workbench
+
+Open **Research Workbench** in the platform administrator sidebar. The configuration uses Control Room's field metadata, checked against the December 5 live-audit TVTT Core Data Dictionary. Junction-backed fields use `artist_genres`, `event_artists`, `event_promoters`, `event_genres` and `ticket_links`. Profile assets carry credit and usage evidence as separate values.
+
+## Run an assignment
+
+1. Choose Artists, Venues, Events, Promoters, or Genres, a research mode, the fields and a batch size. The client filter scopes existing records by Core ownership. Genres are shared.
+2. Leave the record list blank to find published existing records with gaps or to verify published records. A supplied list can mix new and existing records. For an unpublished record, enter its Core ID followed by `|` and a public search name, or use its exact name followed by `|` and a public clue. Include a city or date when needed to distinguish same-name entries.
+3. Prepare the packet and inspect **Preview outbound JSON**. Download the research packet for ChatGPT. Save the assignment to the shared queue when available, or download the private workbench file to resume later. The private file contains Core identifiers, assignment-time values, and review evidence and should stay with TVTT reviewers.
+4. Reopen the assignment and import the returned results JSON. Review each finding against the original value and sources. Correct the proposed value, record the reason, choose a decision, and save the field review. For relationships, check the Core match and use the local match picker for exact-name candidates that are unavailable in public views.
+5. Save the workbench again to preserve the original results and the decisions. Open approved values in the existing editor, check the prefilled changes, and use its normal save and publication controls. For live records, saving canonical fields can make the changes public through existing views. A changed record must be reviewed against the latest Core values before applying the proposal. Artist genre links, unresolved matches, and media go through existing relationship and media controls. Research ticket URLs start private.
+6. To prepare public references, approve individual URLs under an approved finding and download **Approved references**. The export is limited to existing records visible in a public view when the assignment was created. It includes the Core record ID, field, source title, URL and access date. A future site integration should recheck current visibility at publication time.
+
+## Staged database changes
+
+The workbench can run with private files immediately. The [shared queue SQL proposal](supabase/proposals/005_research_workbench.sql) adds an administrator-only append-only revision store, a latest-revision view, and a transactional save RPC. Apply it in staging first. Validate denial for anonymous and client users, shared visibility across administrators, retry handling, stale revisions, and immutable imported evidence. The proposal does not change canonical records or publication policies.
+
+The live dictionary shows `sources` and `verification_records` already exist. Verification requires exactly one event, artist, venue, promoter or tour parent and currently has no genre parent. The current workbench retains verification and attribution in its private snapshots. A subsequent transaction can promote selected evidence to those existing tables after a Core record is saved. That step needs a genre relationship decision and a durable link from the reviewed revision to its applied Core record, including newly created records. It should preserve the original private evidence and use the existing source and verification types.
+
+For hosted Sources & References, add an explicit approved-public citation mapping to the applicable Core record and gate it with each destination's existing visibility rules. Expose only the citation fields sites need. Keep source notes, observed values, media permission evidence and review history private.
+
+Additional providers can produce the same versioned results envelope against an assignment. Its provider label is stored alongside the findings. The current workflow uses file exchange.

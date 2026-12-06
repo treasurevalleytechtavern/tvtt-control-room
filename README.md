@@ -86,6 +86,8 @@ The same setup enables **Remove link** in the related-record lists for event, ar
 
 Use the **New** button or a row's **Edit** action on Events, Artists, Venues, Promoters, Tours, Media, Publishing, or Tasks. **Back to** returns to the list you started from. **Manage records** also covers contacts, notes and verification and lets you work with related records such as lineups. See the [functional completeness audit](COMPLETENESS-AUDIT.md) for field coverage, pending workflows and proposed SQL.
 
+Use the [Research Workbench](RESEARCH-WORKBENCH.md) to prepare JSON packets, import research privately, and review findings before opening approved changes in the existing editors.
+
 In the event panel, **Lineup** and **Website destinations** have direct add and edit controls. **Notes and tasks** contains shortcuts to create either record with the event linked. **Back to event** returns to the same event.
 
 Website publication uses the existing published views. A site's integration should use `published_events` filtered to its `website_slug` and the related published views for lineups, tickets and media. Global and website approvals and timing control which rows are returned. Once a website is reading those views, an edit to an approved event can appear after the website refreshes its data. The event edit form keeps publication approval separate.

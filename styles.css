@@ -335,6 +335,18 @@ label.image-upload-option input { width: auto; }
 .draft-section > div, .draft-setup > p, .draft-setup > .actions { padding: .55rem .65rem; }
 .draft-section .event-fields { margin: .35rem 0; align-items: start; }
 .draft-section .event-fields label { min-width: 0; align-content: start; }
+#research-workbench { max-width: 65rem; }
+.research-panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); margin-block-end: .75rem; }
+section.research-panel { padding: .8rem; }
+.research-panel .actions { flex-wrap: wrap; }
+.research-panel .research-label { display: grid; gap: .3rem; }
+.research-panel .research-consent { display: flex; align-items: baseline; gap: .45rem; margin: .65rem 0; }
+.research-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: .5rem; }
+.research-options label { display: flex; align-items: baseline; gap: .4rem; }
+.research-options label:first-child { grid-column: 1 / -1; }
+.research-panel pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 18rem; overflow: auto; }
+.research-sources { padding-inline-start: 1.3rem; overflow-wrap: anywhere; }
+.research-sources li + li { margin-top: .65rem; }
 .draft-date-time { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: .35rem;
   min-width: 0; margin: 0; padding: .25rem .45rem .45rem; border: 1px solid var(--line); border-radius: 5px; }
 .draft-date-time legend { padding-inline: .2rem; color: var(--text); font-size: .875rem; }

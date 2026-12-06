@@ -299,7 +299,10 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
       if (target) {
         const selected = rows.find(row => meta.primary.every(key => row[key] === target[key]));
         if (selected) {
-          if (entry.mode === 'edit') openForm(selected);
+          if (entry.researchDraft && entry.researchDraft.target.updatedAt !== selected.updated_at) {
+            throw new Error('This Core record changed after the research assignment was prepared. Review the current record before applying the research.');
+          }
+          if (entry.mode === 'edit') openForm(selected, false, entry.researchDraft?.values);
           else openRecord(selected);
           return;
         }
@@ -481,7 +484,7 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
     const defaults = organization && meta.fields.some(field => field.key === 'organization_id')
       ? { organization_id: organization } : {};
     const data = duplicate ? Object.fromEntries(Object.entries(row).filter(([key]) => !lockedOnDuplicate.has(key)))
-      : (row || { ...defaults, ...initialValues });
+      : { ...(row || defaults), ...initialValues };
     if (duplicate && data[meta.title]) data[meta.title] += ' (copy)';
     const fields = meta.fields.filter(field => !field.readOnly && field.key !== filter?.key
       && !(original && meta.primary.includes(field.key)));
@@ -494,6 +497,7 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
     const recordLabel = escape(entryPoint.label || 'record');
     root.querySelector('#records-content').innerHTML = `<h2>${original ? 'Edit' : duplicate ? 'Duplicate' : 'New'} ${recordLabel}</h2>
       ${duplicate ? '<p>Copies create a new record. Related records are added separately.</p>' : ''}
+      ${entryPoint.researchDraft ? '<p>Approved research is prefilled. Check the values before saving to TVTT Core.</p>' : ''}
       ${table === 'assets' && original ? assetPreviewPanel() : ''}
       ${table === 'events' || table === 'event_publications' ? '<p>Approval and timing can affect what is visible on websites. New records start private or in draft by default.</p>' : ''}
       ${fields.some(field => field.type === 'datetime') ? `<p class="count">Date and time inputs use ${escape(localZone)}.</p>` : ''}
@@ -509,7 +513,7 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
           ${treasureValleyCities.map(city => `<option>${escape(city)}</option>`).join('')}</select></label>` : '';
         const grid = `<div class="event-fields${market ? ' record-location-fields' : ''}">${cityPreset}${controls.join('')}</div>`;
         if (progressive) {
-          return `<details class="draft-section" data-record-section ${index === 0 ? 'open' : ''}>
+          return `<details class="draft-section" data-record-section ${index === 0 || sectionFields.some(field => Object.hasOwn(initialValues, field.key)) ? 'open' : ''}>
             <summary><strong>${escape(section)}</strong></summary><div>${grid}</div></details>`;
         }
         return `<fieldset class="record-fieldset"><legend>${escape(section)}</legend>${grid}</fieldset>`;
@@ -559,6 +563,12 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
       });
     }
     const initial = new FormData(form);
+    if (entryPoint.researchDraft) {
+      for (const [key, value] of Object.entries(initialValues)) {
+        if (original && original[key] !== value) initial.delete(key);
+      }
+      dirty = true;
+    }
     if (table === 'artists') configureArtistMedia(form);
     configureTreasureValleyCity(form);
     if (!original && form.elements.namedItem('slug')) {

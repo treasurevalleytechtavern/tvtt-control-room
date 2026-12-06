@@ -163,6 +163,7 @@ export function createEventEditor(dialog, { getClient, getScope, getSetupProject
     const client = getClient();
     if (!client || active) return;
     const proposal = submissions && action;
+    const research = !submissions && action?.research;
     const work = {
       controller: new AbortController(), originalId: id, id: proposal?.id || (proposal ? crypto.randomUUID() : id || crypto.randomUUID()),
       expanded: new Set(initiallyOpen), optional: new Map(), dateTimes: new Map(), pickerIds: new Map(),
@@ -184,7 +185,7 @@ export function createEventEditor(dialog, { getClient, getScope, getSetupProject
       if (!isCurrent(work)) return;
       Object.assign(work, loaded);
       work.artistGenresByArtist = indexArtistGenres(loaded.directory.artist_genres);
-      work.draft = newEventDraft(loaded.snapshot, getScope());
+      work.draft = newEventDraft(loaded.snapshot, research ? research.scope : getScope());
       if (proposal) {
         work.draft.event.organization_id = proposal.organization;
         restoreSubmission(work.draft, loaded.changes || {});
@@ -210,8 +211,9 @@ export function createEventEditor(dialog, { getClient, getScope, getSetupProject
         work.draft.event.status = 'cancelled';
         work.dirty = true;
       }
+      if (research) applyResearch(work, research);
       title.textContent = work.draft.event.name ? work.draft.event.name : 'New event';
-      say('');
+      say(research ? 'Approved research is prefilled. Check the values before saving to TVTT Core.' : '');
       render(work);
       save.hidden = work.readOnly;
       save.disabled = work.readOnly;
@@ -227,6 +229,43 @@ export function createEventEditor(dialog, { getClient, getScope, getSetupProject
         say(error.message, true);
       }
     }
+  }
+
+  function applyResearch(work, { target, values, relationships }) {
+    if (work.originalId && work.snapshot.event.updated_at !== target.updatedAt) {
+      throw new Error('This Core event changed after the research assignment was prepared. Review the current event before applying research.');
+    }
+    const sections = { event_artists: ['lineup', 'artists'], event_promoters: ['promoters', 'promoters'],
+      event_genres: ['genres', 'genres'], ticket_links: ['tickets'] };
+    if (!work.atomicSave && Object.keys(relationships).length) {
+      throw new Error('The transactional event editor is required to apply approved relationships.');
+    }
+    for (const [field, ids] of Object.entries(relationships)) {
+      const [section, directory] = sections[field];
+      const selector = directory ? rowKeys[section] : 'url';
+      const current = work.draft[section].map(row => row[selector]).sort();
+      if (work.originalId && JSON.stringify(current) !== JSON.stringify([...(target.baseline[field] || [])].sort())) {
+        throw new Error('Event relationships changed after this assignment was prepared. Check the current event before applying research.');
+      }
+      for (const value of ids) {
+        if (current.includes(value)) continue;
+        if (directory && !work.directory[directory].some(row => row.id === value)) {
+          throw new Error('A matched Core record is no longer available.');
+        }
+        addLink(work, section, directory ? value : crypto.randomUUID());
+        if (!directory) Object.assign(work.draft[section].at(-1), { url: value, status: 'unknown' });
+      }
+      work.expanded.add(section === 'promoters' || section === 'genres' ? 'connections' : section);
+    }
+    if (values.venue_id && !work.directory.venues.some(row => row.id === values.venue_id)) {
+      throw new Error('The matched venue is no longer available.');
+    }
+    if (!work.originalId) work.draft.event.name = target.name;
+    Object.assign(work.draft.event, values);
+    work.manualVenue ||= Boolean(values.venue_id);
+    for (const field of ['timezone', 'age_restriction']) if (Object.hasOwn(values, field)) work.manualDefaults.add(field);
+    work.draft.matchWebsites = false;
+    work.dirty = true;
   }
 
   function registry(work, name) {
