@@ -6,7 +6,7 @@ import { researchTypes, researchFields, modes, outcomes, createAssignment, impor
 import { loadResearchRecords, listSharedResearch, openSharedResearch, saveSharedResearch,
   loadGenreAssignment, saveGenreResearch } from './research-data.mjs';
 import { applyApprovedResearch, researchApplyPlan } from './research-apply.mjs';
-import { genreWorkflows, genreField, isGenreWorkflow, mountGenreReview } from './genre-review.mjs';
+import { genreWorkflows, genreField, genreGapLabel, isGenreWorkflow, mountGenreReview } from './genre-review.mjs';
 
 const escape = value => String(value ?? '').replace(/[&<>"']/g, char =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
@@ -104,6 +104,8 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
           <textarea name="lines" rows="4" maxlength="14000" placeholder="Public name, or Core ID | public search name"></textarea>
         </label>
         <label class="checkbox research-consent"><input type="checkbox" name="publicOnly"> Any names and clues I enter are public and can be shared externally.</label>
+        <label class="checkbox research-consent" data-unpublished-artists hidden>
+          <input type="checkbox" name="includeUnpublished"> Include unpublished Core artists whose names can be shared.</label>
         <div class="actions"><button type="submit" class="primary">Prepare packet</button></div>
       </form>
     </section>
@@ -162,9 +164,10 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
     const workflow = config.elements.workflow.value;
     const container = part('[data-research-fields]');
     part('[data-record-type]').hidden = container.hidden = Boolean(workflow);
+    part('[data-unpublished-artists]').hidden = workflow !== 'artist_genres';
     const mode = config.elements.mode;
     const modeChoices = workflow === 'artist_genres'
-      ? [['missing', 'Find artists missing genre information'], ['verify', 'Review existing artist genres']]
+      ? [['missing', 'Find artists missing a primary or secondary genre'], ['verify', 'Review existing artist genres']]
       : workflow === 'genre_catalog'
         ? [['missing', 'Find genres missing a description or parent'], ['verify', 'Review existing genre entries']]
         : Object.entries(modes);
@@ -195,6 +198,7 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
   function activeView() {
     const archived = Boolean(researchArchivedAt(assignment));
     const hasResults = Boolean(activeResearch(assignment).results);
+    const artistGenreBatch = assignment?.packet.workflow === 'artist_genres';
     part('[data-setup]').open = !hasResults && !archived;
     part('[data-file="results"]').disabled = !assignment || archived;
     const packet = part('[data-packet]');
@@ -206,7 +210,10 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
         <button type="button" class="primary" data-action="packet">Download research packet</button>
         ${hasResults || archived ? '' : `${saveButtons()}<button type="button" data-action="archive">Archive assignment</button>`}
       </div>
-      <p class="count">Send ChatGPT the research packet. Keep the private workbench file for reopening this assignment in Control Room.</p>` : '';
+      <p class="count">Send ChatGPT the research packet. Keep the private workbench file for reopening this assignment in Control Room.</p>
+      ${artistGenreBatch ? `<details class="draft-section"><summary>Artist genre gaps in this packet</summary>
+        <div><ul class="research-sources">${assignment.targets.map(target => `<li><strong>${escape(target.name)}</strong>
+          · ${escape(genreGapLabel(target.baseline.genre_classification || []))}</li>`).join('')}</ul></div></details>` : ''}` : '';
     renderReview();
   }
 
@@ -663,7 +670,8 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
       const type = workflow === 'artist_genres' ? 'artists' : workflow === 'genre_catalog' ? 'genres' : form.get('type');
       const data = await (workflow ? loadGenreAssignment : loadResearchRecords)(context.client, type, context.scope, signal);
       if (signal.aborted) return;
-      const next = createAssignment({ type, keys, mode: form.get('mode'), limit: Number(form.get('limit')), lines, workflow, ...data });
+      const next = createAssignment({ type, keys, mode: form.get('mode'), limit: Number(form.get('limit')), lines, workflow,
+        includeUnpublishedArtistNames: form.has('includeUnpublished'), ...data });
       setAssignment({ ...next, project: context.project, scope: context.scope }, 0, true);
       say('Packet ready. Download it for ChatGPT and save a private copy for importing the results later.');
     });

@@ -19,7 +19,9 @@ Open **Research Workbench** in the platform administrator sidebar. The configura
 
 ## Review artist genres
 
-Choose **Artist genre classification** as the research workflow. Use a batch for artists missing genre information or review existing classifications. The packet requests one sourced primary genre and every reliably supported secondary genre. Import its results and review one artist at a time.
+Choose **Artist genre classification** as the research workflow. The missing mode finds existing Core artists with no primary, no secondary tags, or both. It includes artists with a public identity on Scene or in the public Core registry. An explicit artist list or the unpublished-artist option also supports research on existing records with names you can share. Review **Artist genre gaps in this packet** before downloading it.
+
+The packet requests one sourced primary genre and every distinct, reliably supported secondary genre. A missing secondary tag is a prompt to research, and some artists may have one defensible label. Import the results and review one artist at a time.
 
 Core matches are refreshed before each record. Confirm the role and, for any new or incomplete genre, approve its description and select a parent or explicitly confirm it is a root. **Save genres and next** saves the classification before opening the next artist, so newly created genres can be reused. A previous primary stays linked as secondary when you choose a replacement.
 

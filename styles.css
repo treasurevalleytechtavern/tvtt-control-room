@@ -360,6 +360,9 @@ section.research-panel { padding: .8rem; }
 .genre-review-card-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: .35rem .75rem; }
 .genre-review-approve { display: flex; align-items: baseline; gap: .4rem; margin: .35rem 0; }
 .genre-review-card summary { cursor: pointer; width: fit-content; }
+.genre-coverage { display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; margin: .65rem 0; }
+.genre-coverage dt { font-size: .85rem; }
+.genre-coverage dd { margin: .2rem 0 0; overflow-wrap: anywhere; }
 .research-review-labels, .research-finding-row {
   display: grid; grid-template-columns: minmax(7rem, 1fr) minmax(0, 2.2fr) minmax(10.5rem, 1fr);
   align-items: baseline; gap: .6rem 1rem;

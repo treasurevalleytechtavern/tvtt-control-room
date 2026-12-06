@@ -1,4 +1,4 @@
-import { researchFields, publicResearchViews } from './research.mjs';
+import { artistGenreGaps, researchFields, publicResearchViews } from './research.mjs';
 
 async function readRows(client, table, columns, order, signal, filters = []) {
   const size = 250;
@@ -58,11 +58,20 @@ export async function loadResearchRecords(client, type, scope, signal) {
 const genreComplete = genre => Boolean(genre?.description?.trim() && (genre.parent_genre_id || genre.is_root));
 
 export async function readGenreReview(client, signal, artistId) {
-  const [catalog, links] = await Promise.all([
+  const [catalog, links, artist] = await Promise.all([
     readRows(client, 'genres', '*', 'id', signal),
     artistId ? readRows(client, 'artist_genres', 'genre_id,is_primary', 'genre_id', signal, [['artist_id', artistId]]) : [],
+    artistId ? readRows(client, 'artists', 'id,name', 'id', signal, [['id', artistId]]) : [],
   ]);
-  return { catalog, links, saveAvailable: catalog.some(row => Object.hasOwn(row, 'is_root')) };
+  return { catalog, links, artist: artist[0] || null, saveAvailable: catalog.some(row => Object.hasOwn(row, 'is_root')) };
+}
+
+async function readSceneArtistIdentities(client, signal) {
+  const { data, error } = await client.rpc('read_tvtt_artist_directory', {}, { get: true }).abortSignal(signal);
+  if (error?.code === 'PGRST202') return [];
+  if (error) throw new Error('Could not check the public Scene artist list.');
+  return (Array.isArray(data) ? data : []).map(row => ({ artist_id: row.id, name: row.name,
+    artist_type: row.artist_type, city: row.city, region: row.region, country: row.country, website_url: row.website_url }));
 }
 
 export async function loadGenreAssignment(client, type, scope, signal) {
@@ -74,27 +83,27 @@ export async function loadGenreAssignment(client, type, scope, signal) {
   if (type === 'genres') {
     return { rows: catalog.map(genre => ({ ...genre, genreNeedsReview: !genreComplete(genre) })), published: { genres: taxonomy } };
   }
-  const [artists, published, links, publicLinks] = await Promise.all([
+  const [artists, published, links, publicLinks, sceneArtists] = await Promise.all([
     readRows(client, 'artists', 'id,name,updated_at', 'id', signal, scope ? [['organization_id', scope]] : []),
     readRows(client, 'published_artists', 'artist_id,name,artist_type,city,region,country,website_url', 'artist_id', signal),
     readRows(client, 'artist_genres', 'artist_id,genre_id,is_primary', 'artist_id,genre_id', signal),
     readRows(client, 'published_artist_genres', 'artist_id,genre_id,genre_name,is_primary', 'artist_id,genre_id', signal),
+    readSceneArtistIdentities(client, signal),
   ]);
   const byArtist = new Map();
   for (const { artist_id, genre_id, is_primary } of links) {
     if (!byArtist.has(artist_id)) byArtist.set(artist_id, []);
     byArtist.get(artist_id).push({ genre_id, is_primary });
   }
-  const publicByArtist = new Map(published.map(artist => [artist.artist_id, artist]));
+  const publicByArtist = new Map([...sceneArtists, ...published].map(artist => [artist.artist_id, artist]));
   for (const { artist_id, genre_name, is_primary } of publicLinks) {
     const artist = publicByArtist.get(artist_id);
     if (artist) (artist.genres ||= []).push({ name: genre_name, role: is_primary ? 'primary' : 'secondary' });
   }
   return { rows: artists.map(artist => {
     const current = byArtist.get(artist.id) || [];
-    return { ...artist, genre_classification: current,
-      genreNeedsReview: !current.some(link => link.is_primary) || current.some(link => !genreComplete(byId.get(link.genre_id))) };
-  }), published: { artists: published, genres: taxonomy } };
+    return { ...artist, genre_classification: current, genreNeedsReview: artistGenreGaps(current).length > 0 };
+  }), published: { artists: [...publicByArtist.values()], genres: taxonomy } };
 }
 
 export async function saveGenreResearch(client, { artistId, links, changes }, signal) {

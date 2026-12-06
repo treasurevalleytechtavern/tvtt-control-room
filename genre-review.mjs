@@ -1,10 +1,15 @@
 import { eventSlug } from './event-draft.mjs';
 import { readGenreReview } from './research-data.mjs';
-import { activeResearch, cleanResearchUrl, outcomes } from './research.mjs';
+import { activeResearch, artistGenreGaps, cleanResearchUrl, outcomes } from './research.mjs';
 
 export const genreWorkflows = { artist_genres: 'Artist genre classification', genre_catalog: 'Genre catalog cleanup' };
 export const genreField = workflow => workflow === 'artist_genres' ? 'genre_classification' : 'genre_metadata';
 export const isGenreWorkflow = assignment => Object.hasOwn(genreWorkflows, assignment?.packet?.workflow);
+export const genreGapLabel = links => {
+  const gaps = artistGenreGaps(links);
+  return gaps.length === 2 ? 'Primary and secondary missing'
+    : gaps[0] === 'primary' ? 'Primary missing' : gaps[0] === 'secondary' ? 'Secondary missing' : 'Primary and secondary present';
+};
 const rootValue = 'root';
 const escape = value => String(value ?? '').replace(/[&<>"']/g, char =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
@@ -79,20 +84,34 @@ export async function mountGenreReview(root, { assignment, index, client, signal
   const target = assignment.targets[index];
   const artistId = catalogOnly ? null : target.id;
   const finding = activeResearch(assignment).results.records[index].fields[genreField(workflow)];
-  root.innerHTML = '<p role="status">Checking the current Core genre catalog…</p>';
-  const { catalog, links, saveAvailable } = await readGenreReview(client, signal, artistId);
+  const navigation = `<button type="button" data-genre-nav="-1" ${index === 0 ? 'disabled' : ''}>Previous record</button>
+    <button type="button" data-genre-nav="1" ${index + 1 === assignment.targets.length ? 'disabled' : ''}>Skip record</button>`;
+  const navigate = event => {
+    const nav = event.target.closest('[data-genre-nav]');
+    if (nav) onNavigate(index + Number(nav.dataset.genreNav));
+  };
+  root.innerHTML = '<p role="status">Checking the Core record and current genre catalog…</p>';
+  const { catalog, links, artist, saveAvailable } = await readGenreReview(client, signal, artistId);
   if (signal.aborted || !root.isConnected) return;
   const byId = new Map(catalog.map(genre => [genre.id, genre]));
   catalog.sort((left, right) => left.name.localeCompare(right.name));
   const existing = catalogOnly ? byId.get(target.id) : null;
-  if (catalogOnly && !existing) throw new Error('This genre no longer exists in Core.');
+  if (catalogOnly ? !existing : !artist) {
+    root.innerHTML = `<p class="error" role="status">This ${catalogOnly ? 'genre' : 'artist'} is no longer available in Core.</p>
+      <div class="actions">${navigation}</div>`;
+    root.addEventListener('click', navigate, { signal });
+    return;
+  }
   const nextText = index + 1 < assignment.targets.length ? 'Save genres and next' : 'Save genres and finish';
-  const currentGenres = [...links].sort((a, b) => Number(b.is_primary) - Number(a.is_primary))
-    .map(link => `${byId.get(link.genre_id)?.name || 'Unknown genre'}${link.is_primary ? ' (primary)' : ''}`);
+  const primary = links.find(link => link.is_primary);
+  const secondary = links.filter(link => !link.is_primary).map(link => byId.get(link.genre_id)?.name || 'Unknown genre');
   const proposed = finding.status === 'found' ? (catalogOnly ? [{ ...finding.value, name: target.name }] : finding.value) : [];
   root.innerHTML = `
-    <p class="count">${catalogOnly ? `Current parent · ${escape(existing.is_root ? 'Root genre' : byId.get(existing.parent_genre_id)?.name || 'Missing')}`
-      : `Current genres · ${escape(currentGenres.join(' · ') || 'None')}`}</p>
+    ${catalogOnly ? `<p class="count">Current parent · ${escape(existing.is_root ? 'Root genre' : byId.get(existing.parent_genre_id)?.name || 'Missing')}</p>`
+      : `<dl class="genre-coverage">
+        <div><dt>Current primary</dt><dd>${escape(primary ? byId.get(primary.genre_id)?.name || 'Unknown genre' : 'Missing')}</dd></div>
+        <div><dt>Current secondary</dt><dd>${escape(secondary.join(' · ') || 'None tagged')}</dd></div>
+      </dl>`}
     ${finding.notes ? `<p>${escape(finding.notes)}</p>` : ''}
     ${!proposed.length ? `<p>${escape(outcomes[finding.status])}</p>${sourceList(finding.sources)}` : ''}
     ${saveAvailable ? '' : '<p class="count">Install the genre review SQL to enable saving to Core.</p>'}
@@ -100,8 +119,7 @@ export async function mountGenreReview(root, { assignment, index, client, signal
       <div data-genre-cards></div>
       <p class="save-status" data-genre-error role="status"></p>
       <div class="actions">
-        <button type="button" data-genre-nav="-1" ${index === 0 ? 'disabled' : ''}>Previous record</button>
-        <button type="button" data-genre-nav="1" ${index + 1 === assignment.targets.length ? 'disabled' : ''}>Skip record</button>
+        ${navigation}
         <button type="submit" class="primary" ${!saveAvailable || !proposed.length ? 'disabled' : ''}>${nextText}</button>
       </div>
     </form>`;
@@ -124,10 +142,7 @@ export async function mountGenreReview(root, { assignment, index, client, signal
     return state;
   });
   form.addEventListener('input', onEdit);
-  form.addEventListener('click', event => {
-    const nav = event.target.closest('[data-genre-nav]');
-    if (nav) onNavigate(index + Number(nav.dataset.genreNav));
-  });
+  form.addEventListener('click', navigate);
   form.addEventListener('submit', event => {
     event.preventDefault();
     const feedback = root.querySelector('[data-genre-error]');

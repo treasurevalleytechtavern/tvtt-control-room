@@ -136,7 +136,14 @@ const clueObjects = (row, type) => Object.fromEntries(publicClues[type]
   .map(key => [key, key.endsWith('_url') ? cleanResearchUrl(row[key], { outbound: true }) : row[key]])
   .filter(([, value]) => !isMissing(value)));
 
-export function createAssignment({ type, mode, keys, limit, lines, rows, published, workflow }) {
+export function artistGenreGaps(links = []) {
+  const gaps = [];
+  if (!links.some(link => link.is_primary === true)) gaps.push('primary');
+  if (!links.some(link => link.is_primary === false)) gaps.push('secondary');
+  return gaps;
+}
+
+export function createAssignment({ type, mode, keys, limit, lines, rows, published, workflow, includeUnpublishedArtistNames = false }) {
   const fields = researchFields(type).filter(field => keys.includes(field.key));
   if (!fields.length || !Object.hasOwn(modes, mode)) throw new Error('Choose a research mode and at least one field.');
   const publicRows = new Map((published[type] || []).map(row => [row[idKey[type]], row]));
@@ -159,9 +166,9 @@ export function createAssignment({ type, mode, keys, limit, lines, rows, publish
     });
   } else {
     if (mode === 'identify') throw new Error('Enter at least one public name or existing Core ID.');
-    selection = rows.filter(row => publicRows.has(row.id))
+    selection = rows.filter(row => publicRows.has(row.id) || (workflow === 'artist_genres' && includeUnpublishedArtistNames))
       .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
-      .map(row => ({ row, publicRow: publicRows.get(row.id) }));
+      .map(row => ({ row, publicRow: publicRows.get(row.id), query: publicRows.has(row.id) ? undefined : row.name }));
   }
   const targets = [];
   const records = [];
@@ -180,12 +187,15 @@ export function createAssignment({ type, mode, keys, limit, lines, rows, publish
       if (!isMissing(value)) existing[field.key] = value;
     }
     records.push({ key, ...(query && { public_search_context: query }), existing_public_information: existing,
+      ...(workflow === 'artist_genres' && { missing_genre_roles: artistGenreGaps(row?.genre_classification) }),
       requested_fields: requested.map(field => field.key) });
     targets.push({ key, id: row?.id || null, wasPublic: Boolean(publicRow), updatedAt: row?.updated_at || null,
       name: row?.name || name, baseline: Object.fromEntries(requested.map(field => [field.key, row?.[field.key] ?? null])) });
     if (records.length === limit) break;
   }
-  if (!records.length) throw new Error('No matching records need the selected research. Try another field or supply a list.');
+  if (!records.length) throw new Error(workflow === 'artist_genres'
+    ? 'No eligible Core artists match this genre review. Change the client scope, use a list of existing artists, or review existing classifications.'
+    : 'No matching records need the selected research. Try another field or supply a list.');
 
   const matches = {};
   const candidates = Object.fromEntries([...new Set(fields.map(field => field.ref).filter(Boolean))].map(ref => {
@@ -207,7 +217,8 @@ export function createAssignment({ type, mode, keys, limit, lines, rows, publish
     instructions: [
       identity[type],
       ...(workflow === 'artist_genres' ? [
-        'Research only genre classification. Use the supplied taxonomy first. Identify exactly one primary genre based on the artist’s defining sound. Include every secondary genre that has reliable, distinct supporting evidence. Leave uncertain secondary labels out and explain conflicts rather than guessing.',
+        'Research the existing artist and check their identity against the packet. Review all genre labels in official biographies, release credits, reliable interviews, and other reputable sources. Identify exactly one primary genre based on the defining sound and include every distinct secondary genre that reliably fits. A blank secondary slot does not prove a secondary genre exists. Explain uncertainty without guessing.',
+        'Assess all well-supported genres even when the packet flags only one role as missing. Keep accurate existing tags. Consolidate alternate names for the same genre and cite evidence for each proposed label.',
         'Use a supplied genre key when known. Propose a new label only after checking for equivalent or alternate spellings. For each label, propose the closest meaningful parent and a short original description if supported. Mark root true only for a broad top-level genre.',
       ] : workflow === 'genre_catalog' ? [
         'Research only the existing genre’s description and taxonomy. Write a short original description and propose the closest meaningful parent name. Mark root true only for a broad top-level genre.',
