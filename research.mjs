@@ -58,8 +58,11 @@ const identity = {
   genres: 'Use established terminology, cross-check the scope and parent classification, and flag disputed or overly broad classifications.',
 };
 
+const fieldCache = new Map();
+
 export function researchFields(type) {
-  return Object.entries(groups[type] || {}).flatMap(([group, keys]) => keys.split(' ').map(key => {
+  if (fieldCache.has(type)) return fieldCache.get(type);
+  const fields = Object.entries(groups[type] || {}).flatMap(([group, keys]) => keys.split(' ').map(key => {
     const meta = recordTypes[type].fields.find(field => field.key === key);
     const [label, ref] = semantic[key] || [];
     if (!meta && !label) throw new Error(`No Core field or relationship for ${type}.${key}.`);
@@ -67,6 +70,8 @@ export function researchFields(type) {
       : key === 'ticket_links' ? 'urls' : meta.type;
     return { ...meta, key, group, label: label || fieldLabels[key] || key.replaceAll('_', ' ').replace(/\burl\b/g, 'URL'), kind, ref };
   }));
+  fieldCache.set(type, fields);
+  return fields;
 }
 
 export function fieldInstruction(field) {
@@ -346,6 +351,13 @@ export function setResearchArchived(assignment, archived) {
   return withResearchState(assignment, { archivedAt: archived ? new Date().toISOString() : null });
 }
 
+export const researchApplications = assignment => assignment?.reviews?._workbench?.applications || {};
+export const lastResearchApplication = assignment => assignment?.reviews?._workbench?.lastApplication || [];
+
+export function saveResearchApplications(assignment, results, report = []) {
+  return withResearchState(assignment, { applications: { ...researchApplications(assignment), ...results }, lastApplication: report });
+}
+
 function storedEnvelope(assignment, results) {
   return { ...results, format: 'tvtt-research-results', version: assignment.packet.version, assignment_id: assignment.packet.assignment_id };
 }
@@ -401,19 +413,21 @@ export function reviewFinding(assignment, recordKey, field, { decision, raw, not
     publicSources: decision === 'approved' ? [...new Set(publicSources)].filter(index => original.sources[index]) : [] };
 }
 
-export function approvedResearch(assignment, key) {
+export function approvedResearch(assignment, key, { validate = false } = {}) {
   const target = assignment.targets.find(row => row.key === key);
   const type = assignment.packet.record_type;
   const values = {};
   const relationships = {};
-  const { reviews } = activeResearch(assignment);
+  const { results, reviews } = activeResearch(assignment);
+  const findings = results?.records.find(row => row.key === key)?.fields || {};
   for (const field of researchFields(type)) {
     const review = reviews[key]?.[field.key];
-    if (review?.decision !== 'approved' || review.value == null) continue;
+    if (!Object.hasOwn(findings, field.key) || review?.decision !== 'approved' || review.value == null) continue;
     if (field.kind === 'media') continue;
-    if (field.kind === 'urls') relationships[field.key] = review.value;
+    const value = validate ? parseValue(field, review.value, assignment.packet.candidates) : review.value;
+    if (field.kind === 'urls') relationships[field.key] = value;
     else if (field.kind === 'matches') {
-      const ids = [...new Set(review.value.map((match, index) => {
+      const ids = [...new Set(value.map((match, index) => {
         if (Array.isArray(review.resolvedMatches)) return review.resolvedMatches[index];
         return match.status === 'matched' && assignment.matches[match.candidate_key]?.ref === field.ref
           ? assignment.matches[match.candidate_key].id : null;
@@ -421,7 +435,7 @@ export function approvedResearch(assignment, key) {
       if (!ids.length) continue;
       if (['venue_id', 'parent_genre_id'].includes(field.key)) values[field.key] = ids[0];
       else relationships[field.key] = ids;
-    } else values[field.key] = review.value;
+    } else values[field.key] = value;
   }
   return { target, values, relationships };
 }

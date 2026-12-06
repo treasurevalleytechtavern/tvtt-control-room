@@ -77,6 +77,7 @@ const records = createRecordsWorkspace($('records'), {
 });
 const research = createResearchWorkbench($('research-workbench'), {
   getContext: () => state.platformAdmin && { client: state.client, scope: state.scope, project: state.projectRef, directory: state.data },
+  onApplied: () => { void refreshData(); },
   onHandoff: (table, draft) => {
     if (!state.platformAdmin || state.screen !== 'research') return;
     if (table === 'events') launchEventEditor(draft.target.id, { research: draft });

@@ -55,6 +55,21 @@ export async function isAdministrator(client, userId) {
   return Boolean(data);
 }
 
+export async function saveCoreRecord(client, table, changes, { original, primary = ['id'], columns = 'id,updated_at', signal } = {}) {
+  const relation = client.from(table);
+  let query = original ? relation.update(changes) : relation.insert(changes);
+  if (original) {
+    for (const key of primary) query = query.eq(key, original[key]);
+    if (original.updated_at) query = query.eq('updated_at', original.updated_at);
+  }
+  query = query.select(columns);
+  if (signal) query = query.abortSignal(signal);
+  const { data, error } = await query.maybeSingle();
+  if (error) throw error;
+  if (!data) throw new Error('The record changed or is no longer accessible. Reload before saving again.');
+  return data;
+}
+
 export async function saveEventDetails(client, event, changes) {
   if (!event.id || !event.updated_at) throw new Error('Refresh this event before saving.');
   if (event.event_date && changes.event_date && event.event_date !== changes.event_date) {
@@ -269,10 +284,14 @@ const draftRelatedTables = {
   research: ['verification_records', 'id'],
 };
 
-export async function loadEventEditor(client, id, signal) {
+export function readEventWorkspaceSnapshot(client, id, signal) {
   const zero = '00000000-0000-0000-0000-000000000000';
-  const discover = client.rpc('event_workspace_snapshot', { target_event_id: id || zero }, { get: true })
+  return client.rpc('event_workspace_snapshot', { target_event_id: id || zero }, { get: true })
     .abortSignal(signal);
+}
+
+export async function loadEventEditor(client, id, signal) {
+  const discover = readEventWorkspaceSnapshot(client, id, signal);
   const directory = Promise.all(Object.entries(eventEditorDirectory).map(async ([table, fields]) => {
     const order = table.startsWith('website_') || table === 'artist_genres' ? fields : 'id';
     return [table, await readTable(client, table, fields, order, signal)];

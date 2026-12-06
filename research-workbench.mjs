@@ -1,8 +1,10 @@
 import { recordTypes } from './record-fields.mjs';
 import { researchTypes, researchFields, modes, outcomes, createAssignment, importResearchResults, isMissing,
   reviewFinding, approvedResearch, approvedPublicSources, cleanResearchUrl, activeResearch, researchHistory,
-  researchArchivedAt, setResearchArchived, validateResearchHistory } from './research.mjs';
+  researchArchivedAt, setResearchArchived, validateResearchHistory, researchApplications,
+  saveResearchApplications, lastResearchApplication } from './research.mjs';
 import { loadResearchRecords, listSharedResearch, openSharedResearch, saveSharedResearch } from './research-data.mjs';
+import { applyApprovedResearch, researchApplyPlan } from './research-apply.mjs';
 
 const escape = value => String(value ?? '').replace(/[&<>"']/g, char =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
@@ -79,7 +81,7 @@ function restore(snapshot, project) {
   return snapshot;
 }
 
-export function createResearchWorkbench(root, { getContext, onHandoff, onInspect }) {
+export function createResearchWorkbench(root, { getContext, onHandoff, onInspect, onApplied }) {
   root.innerHTML = `
     <p data-research-status class="save-status" role="status"></p>
     <section class="research-panel" data-review aria-label="Private review" hidden></section>
@@ -120,10 +122,23 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
       <div data-packet></div>
     </section>
     </div>
-    </details>`;
+    </details>
+    <dialog data-apply-confirm aria-labelledby="research-apply-title">
+      <header><h2 id="research-apply-title">Apply approved changes</h2></header>
+      <form method="dialog" class="research-apply-confirm">
+        <p data-apply-description></p>
+        <p>Approved changes to existing public records can appear on connected sites after this save.</p>
+        <div class="actions">
+          <button type="submit" value="cancel" autofocus>Cancel</button>
+          <button type="submit" class="primary" value="apply">Apply to TVTT Core</button>
+        </div>
+      </form>
+    </dialog>`;
   const part = selector => root.querySelector(selector);
   const config = part('[data-research-config]');
+  const applyDialog = part('[data-apply-confirm]');
   let assignment;
+  let batchReport = [];
   let revision = 0;
   let sharedAvailable = false;
   let dirty = false;
@@ -217,6 +232,7 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
       return;
     }
     const { target, rows } = currentReview();
+    const coreId = target.id || researchApplications(assignment)[target.key]?.id;
     panel.innerHTML = `<h2 tabindex="-1" data-review-heading>Review findings</h2>
       <div class="actions research-review-intake">
         <button type="button" data-action="upload-update">Upload updated JSON</button>
@@ -224,6 +240,11 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
         <button type="button" data-action="archive">Archive review</button>
       </div>
       <p class="count">Use an updated file for this packet, or start another assignment for different records or fields.</p>
+      <div class="actions research-apply-bar">
+        <button type="button" class="primary" data-action="apply" hidden></button>
+        <span class="count" data-apply-summary></span>
+      </div>
+      ${renderBatchReport()}
       <div class="research-review-toolbar">
         <label>Record ${selected + 1} of ${assignment.targets.length} <select data-review-record>${options(assignment.targets.map((row, index) =>
           [index, `${row.name} ${row.id ? '' : '(new candidate)'}`.trim()]), selected)}</select></label>
@@ -243,16 +264,30 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
       <div data-review-rows>${rows.map(findingRow).join('')}</div>
       <p class="count" data-review-empty hidden>No pending fields for this record.</p>
       <div class="actions research-review-actions">
-        <button type="button" class="primary" data-action="handoff" hidden>Open approved values in editor</button>
-        ${target.id ? '<button type="button" data-action="inspect">Open current Core record</button>' : ''}
+        <button type="button" data-action="handoff" hidden>Open approved values in editor</button>
+        ${coreId ? '<button type="button" data-core-id="${escape(coreId)}">Open current Core record</button>' : ''}
         <button type="button" data-action="references" hidden>Download approved references</button>
         ${historySize > 1 ? history : ''}
         ${saveButtons()}
         ${selected + 1 < assignment.targets.length ? '<button type="button" data-review-step="1">Continue to next record</button>' : ''}
       </div>
       <p class="count" data-review-unsaved hidden>Unsaved workbench changes</p>
-      <p class="count">Decisions stay private. Use the record editor to apply approved values.</p>`;
+      <p class="count">Decisions stay private until you apply approved values to TVTT Core.</p>`;
     updateReviewControls();
+  }
+
+  function renderBatchReport() {
+    if (!batchReport.length) return '';
+    const labels = { created: 'Created', updated: 'Updated', 'already-applied': 'Already current',
+      blocked: 'Needs attention', partial: 'Partly applied' };
+    const problems = batchReport.filter(row => ['blocked', 'partial'].includes(row.status)).length;
+    return `<details class="draft-section" ${problems ? 'open' : ''}>
+      <summary>Last application · ${batchReport.length - problems} complete${problems ? ` · ${problems} need attention` : ''}</summary>
+      <div><ul class="research-sources">${batchReport.map(row => `<li><strong>${escape(row.name)}</strong>
+        · ${labels[row.status]}${row.message ? `<p>${escape(row.message)}</p>` : ''}
+        ${row.id && ['blocked', 'partial'].includes(row.status) ? `<button type="button" class="record-link"
+          data-core-id="${escape(row.id)}">Open Core record</button>` : ''}</li>`).join('')}</ul></div>
+    </details>`;
   }
 
   function updateReviewControls() {
@@ -268,10 +303,16 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
     part('[data-review-empty]').hidden = !pendingOnly || counts.pending > 0;
     part('.research-review-labels').hidden = pendingOnly && counts.pending === 0;
     const { values, relationships } = approvedResearch(assignment, target.key);
-    part('[data-action="handoff"]').hidden = !Object.keys(values).length
-      && !(assignment.packet.record_type === 'events' && Object.keys(relationships).length);
+    part('[data-action="handoff"]').hidden = Boolean(researchApplications(assignment)[target.key])
+      || (!Object.keys(values).length && !(assignment.packet.record_type === 'events' && Object.keys(relationships).length));
     part('[data-action="references"]').hidden = !approvedPublicSources(assignment).length;
     part('[data-review-unsaved]').hidden = !dirty;
+    const plan = researchApplyPlan(assignment);
+    const apply = part('[data-action="apply"]');
+    apply.hidden = !plan.length;
+    apply.textContent = `Apply approved changes · ${plan.length} ${plan.length === 1 ? 'record' : 'records'}`;
+    part('[data-apply-summary]').textContent = plan.length ? 'Applies across this assignment.'
+      : Object.keys(researchApplications(assignment)).length ? 'Applied changes are saved in TVTT Core.' : '';
   }
 
   function findingRow({ field, finding, review, target }) {
@@ -352,6 +393,7 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
     assignment = next;
     revision = nextRevision;
     dirty = unsaved;
+    batchReport = lastResearchApplication(next);
     editing.clear();
     selected = 0;
     pendingOnly = false;
@@ -446,6 +488,55 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
       if (current === controller) busy = false;
     }
   }
+
+  async function persistShared(client, signal) {
+    await saveSharedResearch(client, assignment, revision, signal);
+    if (signal.aborted) return;
+    revision++;
+    dirty = false;
+  }
+
+  applyDialog.addEventListener('close', () => {
+    if (applyDialog.returnValue !== 'apply' || busy || editing.size) return;
+    const plan = researchApplyPlan(assignment);
+    if (!plan.length) return;
+    void run(async (signal, context) => {
+      const panel = part('[data-review]');
+      panel.inert = true;
+      const shared = sharedAvailable || revision > 0;
+      try {
+        say('Saving approved decisions…');
+        if (shared) await persistShared(context.client, signal);
+        if (signal.aborted) return;
+        say(`Applying approved changes to ${plan.length} ${plan.length === 1 ? 'record' : 'records'}…`);
+        const { entries, receipts } = await applyApprovedResearch(context.client, assignment, plan, {
+          signal, onProgress: count => { if (!signal.aborted) say(`Checked ${count} of ${plan.length} records…`); },
+        });
+        if (signal.aborted) return;
+        batchReport = entries;
+        let historyError;
+        if (entries.length) {
+          assignment = saveResearchApplications(assignment, receipts, entries);
+          dirty = true;
+          if (shared) {
+            try { await persistShared(context.client, signal); }
+            catch { historyError = true; }
+          }
+          if (signal.aborted) return;
+          if (Object.keys(receipts).length) onApplied?.();
+        }
+        const problems = entries.filter(row => ['blocked', 'partial'].includes(row.status)).length;
+        renderReview();
+        say(`${entries.length - problems} ${entries.length - problems === 1 ? 'record complete' : 'records complete'}.
+          ${problems ? ` ${problems} ${problems === 1 ? 'needs' : 'need'} attention. See Last application.` : ''}
+          ${historyError ? ' Core changes were saved, but their workbench history still needs to be saved.' : ''}`.replace(/\s+/g, ' ').trim(), Boolean(problems || historyError));
+        if (shared) void refreshShared();
+      } finally {
+        panel.inert = false;
+      }
+      part('[data-review-heading]')?.focus();
+    });
+  });
 
   async function refreshShared() {
     const context = getContext();
@@ -599,6 +690,11 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
   });
 
   root.addEventListener('click', event => {
+    const record = event.target.closest('[data-core-id]');
+    if (record && !busy) {
+      if (editing.size) return say('Save each edited field before opening another record.', true);
+      return onInspect(assignment.packet.record_type, record.dataset.coreId);
+    }
     const step = event.target.closest('[data-review-step]');
     if (step) return goToRecord(selected + Number(step.dataset.reviewStep), step.dataset.reviewStep);
     const reject = event.target.closest('[data-reject]');
@@ -622,6 +718,16 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
       });
     }
     if (!assignment) return;
+    if (action === 'apply') {
+      if (editing.size) return say('Save each edited field before applying approved changes.', true);
+      const plan = researchApplyPlan(assignment);
+      if (!plan.length) return;
+      const count = plan.length;
+      part('[data-apply-description]').textContent = `Save the approved fields and resolved links for ${count} ${count === 1 ? 'record' : 'records'} in this assignment.`;
+      applyDialog.returnValue = '';
+      applyDialog.showModal();
+      return;
+    }
     if (action === 'upload-update') return part('[data-file="results"]').click();
     if (action === 'archive' || action === 'reopen') {
       if (editing.size) return say('Save each edited field before archiving the review.', true);
@@ -675,12 +781,9 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
       return say('Private workbench file downloaded.');
     }
     if (action === 'references') return download(`${prefix}-approved-references.json`, approvedPublicSources(assignment));
-    if (action === 'inspect') return onInspect(assignment.packet.record_type, assignment.targets[selected].id);
     if (action === 'save-shared') return void run(async (signal, context) => {
-      await saveSharedResearch(context.client, assignment, revision, signal);
+      await persistShared(context.client, signal);
       if (signal.aborted) return;
-      revision++;
-      dirty = false;
       if (activeResearch(assignment).results && !researchArchivedAt(assignment)) updateReviewControls();
       say('Private assignment saved to the shared queue.');
       void refreshShared();
@@ -693,6 +796,8 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
   fieldPicker();
   listHint();
   return { refreshShared, hasDraft: () => dirty || Boolean(editing.size), reset() {
+    applyDialog.returnValue = '';
+    if (applyDialog.open) applyDialog.close();
     controller.abort();
     queueRequest?.abort();
     controller = new AbortController();

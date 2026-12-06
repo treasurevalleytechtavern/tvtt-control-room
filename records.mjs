@@ -3,7 +3,7 @@ import { mountArtistDirectory, mountVenueDirectory } from './artist-directory.mj
 import { compareArtistNames } from './artist-sort-v1.mjs';
 import { nextSort, sortHeader, sortTableRows } from './table-sort.mjs';
 import { httpUrl, label } from './domain.mjs';
-import { detachRecordRelationship, relationshipKeys } from './core.mjs';
+import { detachRecordRelationship, relationshipKeys, saveCoreRecord } from './core.mjs';
 import { mountRecordImagery } from './venue-imagery.mjs';
 import { assetPreviewPanel, mountAssetPreview } from './media-preview.mjs';
 import { youtubePlayer } from './profile-template.mjs';
@@ -730,15 +730,9 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
     const controls = [...form.elements].filter(control => !control.disabled);
     for (const control of controls) control.disabled = true;
     try {
-      const relation = getClient().from(table);
-      let mutation = original ? relation.update(changes) : relation.insert(changes);
-      if (original) {
-        for (const key of meta.primary) mutation = mutation.eq(key, original[key]);
-        if (original.updated_at) mutation = mutation.eq('updated_at', original.updated_at);
-      }
-      const { data, error } = await mutation.select(selectFields(meta)).maybeSingle();
-      if (error) throw error;
-      if (!data) throw new Error('The record changed or is no longer accessible. Reload before saving again.');
+      const data = await saveCoreRecord(getClient(), table, changes, {
+        original, primary: meta.primary, columns: selectFields(meta),
+      });
       if (token !== version) return;
       if (!original && entryPoint.onCreated) {
         entryPoint.onCreated(data, recordName(data));
