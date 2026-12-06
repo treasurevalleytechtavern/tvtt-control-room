@@ -2,9 +2,9 @@ import { recordTypes } from './record-fields.mjs';
 import { researchTypes, researchFields, modes, outcomes, createAssignment, importResearchResults, isMissing,
   reviewFinding, approvedResearch, approvedPublicSources, cleanResearchUrl, activeResearch, researchHistory,
   researchArchivedAt, setResearchArchived, validateResearchHistory, researchApplications,
-  saveResearchApplications, lastResearchApplication, saveGenreReview, currentGenreReviews } from './research.mjs';
+  saveResearchApplications, lastResearchApplication, saveGenreReview, currentGenreReviews, recordParentGenreApproval } from './research.mjs';
 import { loadResearchRecords, listSharedResearch, openSharedResearch, saveSharedResearch,
-  loadGenreAssignment, saveGenreResearch } from './research-data.mjs';
+  loadGenreAssignment, saveGenreResearch, saveParentGenre } from './research-data.mjs';
 import { applyApprovedResearch, researchApplyPlan } from './research-apply.mjs';
 import { genreWorkflows, genreField, genreGapLabel, isGenreWorkflow, mountGenreReview } from './genre-review.mjs';
 
@@ -325,32 +325,57 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
     const signal = controller.signal;
     void mountGenreReview(genrePanel, { assignment, index: selected, client: context.client, signal,
       onEdit: () => editing.add('genre-review'),
+      onParentEdit: parentEdited => {
+        if (parentEdited) editing.add('genre-parent');
+        else editing.delete('genre-parent');
+      },
       onNavigate: index => goToRecord(index),
-      onSave: plan => void run(async (saveSignal, context) => {
-        panel.inert = true;
+      onSaveParent: async plan => {
+        if (busy || signal.aborted) throw new Error('Wait for the current save before saving a parent.');
+        busy = true;
         try {
-          say('Saving genre review to TVTT Core…');
-          const links = await saveGenreResearch(context.client, plan, saveSignal);
-          if (saveSignal.aborted) return;
-          assignment = saveGenreReview(assignment, target.key, { changes: plan.changes, links,
-            importedAt: activeResearch(assignment).importedAt, savedAt: new Date().toISOString() });
-          dirty = true;
-          editing.delete('genre-review');
-          let historyError = false;
-          if (sharedAvailable || revision > 0) {
-            try { await persistShared(context.client, saveSignal); } catch { historyError = true; }
+          const result = await saveParentGenre(context.client, plan, signal);
+          if (!signal.aborted && result.created) {
+            assignment = recordParentGenreApproval(assignment, target.key, result.genre);
+            dirty = true;
+            if (sharedAvailable || revision > 0) {
+              try { await persistShared(context.client, signal); }
+              catch { if (!signal.aborted) say('The parent was saved in Core. Its private review history still needs to be saved.', true); }
+            }
           }
-          if (saveSignal.aborted) return;
-          if (selected + 1 < assignment.targets.length) selected++;
-          else onApplied?.();
-          renderReview();
-          say(historyError ? 'Genres saved in Core. The private workbench history still needs to be saved.'
-            : `Genres saved for ${target.name}.`, historyError);
+          return result;
         } finally {
-          panel.inert = false;
+          if (!signal.aborted) busy = false;
         }
-        part('[data-review-heading]')?.focus();
-      }),
+      },
+      onSave: plan => {
+        if (editing.has('genre-parent')) return say('Save or cancel the unfinished parent before moving to the next record.', true);
+        void run(async (saveSignal, context) => {
+          panel.inert = true;
+          try {
+            say('Saving genre review to TVTT Core…');
+            const links = await saveGenreResearch(context.client, plan, saveSignal);
+            if (saveSignal.aborted) return;
+            assignment = saveGenreReview(assignment, target.key, { changes: plan.changes, links,
+              importedAt: activeResearch(assignment).importedAt, savedAt: new Date().toISOString() });
+            dirty = true;
+            editing.delete('genre-review');
+            let historyError = false;
+            if (sharedAvailable || revision > 0) {
+              try { await persistShared(context.client, saveSignal); } catch { historyError = true; }
+            }
+            if (saveSignal.aborted) return;
+            if (selected + 1 < assignment.targets.length) selected++;
+            else onApplied?.();
+            renderReview();
+            say(historyError ? 'Genres saved in Core. The private workbench history still needs to be saved.'
+              : `Genres saved for ${target.name}.`, historyError);
+          } finally {
+            panel.inert = false;
+          }
+          part('[data-review-heading]')?.focus();
+        });
+      },
     }).catch(error => {
       if (!signal.aborted && genrePanel.isConnected) {
         genrePanel.innerHTML = `<p class="error" role="status">${escape(error.message)}</p>
@@ -812,8 +837,9 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
     }
     if (!assignment) return;
     if (action === 'retry-genre') {
-      if (editing.has('genre-review') && !confirm('Discard unsaved genre choices and refresh from Core?')) return;
+      if (editing.size && !confirm('Discard unsaved genre choices and refresh from Core?')) return;
       editing.delete('genre-review');
+      editing.delete('genre-parent');
       return renderReview();
     }
     if (action === 'apply') {

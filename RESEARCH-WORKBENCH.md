@@ -25,6 +25,8 @@ The packet requests one sourced primary genre and every distinct, reliably suppo
 
 Core matches are refreshed before each record. Confirm the role and, for any new or incomplete genre, approve its description and select a parent or explicitly confirm it is a root. **Save genres and next** saves the classification before opening the next artist, so newly created genres can be reused. A previous primary stays linked as secondary when you choose a replacement.
 
+If a parent is missing, review it under **Save missing parents first**, or choose **Add parent genre** beside the child's parent picker. Save the broadest missing parent first. Each save refreshes Core matches and selects the saved parent for its dependent genre. Saving a parent adds it to the catalog. Artist tagging is a separate decision in the artist review.
+
 Use **Genre catalog cleanup** to find and complete existing genres with missing descriptions or hierarchy. The [genre review SQL](supabase/proposals/006_genre_review.sql) adds an explicit root marker and an administrator-only transaction for saving taxonomy and artist links together. Preview and packet exchange are available before the SQL is installed. Existing tasks and old research packets retain their original format.
 
 ## Staged database changes

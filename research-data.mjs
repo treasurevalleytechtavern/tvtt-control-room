@@ -1,4 +1,6 @@
 import { artistGenreGaps, researchFields, publicResearchViews } from './research.mjs';
+import { saveCoreRecord } from './core.mjs';
+import { eventSlug } from './event-draft.mjs';
 
 async function readRows(client, table, columns, order, signal, filters = []) {
   const size = 250;
@@ -56,14 +58,59 @@ export async function loadResearchRecords(client, type, scope, signal) {
 }
 
 const genreComplete = genre => Boolean(genre?.description?.trim() && (genre.parent_genre_id || genre.is_root));
+const readGenreCatalog = (client, signal) => readRows(client, 'genres', '*', 'id', signal);
+
+function genresNamed(catalog, name) {
+  if (!name) return [];
+  const slug = eventSlug(name);
+  return catalog.filter(genre => genre.slug === slug || eventSlug(genre.name) === slug);
+}
+
+export function findGenre(catalog, name) {
+  const matches = genresNamed(catalog, name);
+  return matches.length === 1 ? matches[0] : null;
+}
 
 export async function readGenreReview(client, signal, artistId) {
   const [catalog, links, artist] = await Promise.all([
-    readRows(client, 'genres', '*', 'id', signal),
+    readGenreCatalog(client, signal),
     artistId ? readRows(client, 'artist_genres', 'genre_id,is_primary', 'genre_id', signal, [['artist_id', artistId]]) : [],
     artistId ? readRows(client, 'artists', 'id,name', 'id', signal, [['id', artistId]]) : [],
   ]);
   return { catalog, links, artist: artist[0] || null, saveAvailable: catalog.some(row => Object.hasOwn(row, 'is_root')) };
+}
+
+export async function saveParentGenre(client, { name, description, parent_genre_id, is_root }, signal) {
+  const slug = eventSlug(name);
+  if (!slug || !description || typeof is_root !== 'boolean' || Boolean(parent_genre_id) === is_root) {
+    throw new Error('Enter a parent name and description, then choose its parent or confirm it is a root.');
+  }
+  const catalog = await readGenreCatalog(client, signal);
+  const existing = genresNamed(catalog, name);
+  if (existing.length > 1) throw new Error('Several Core genres match this name. Choose the correct record from the parent list.');
+  if (existing.length) return { catalog, genre: existing[0], created: false };
+  if (parent_genre_id && !catalog.some(genre => genre.id === parent_genre_id)) {
+    throw new Error('The selected parent is no longer available. Refresh genre matches and try again.');
+  }
+  let genre;
+  try {
+    genre = await saveCoreRecord(client, 'genres', { name, slug, description, parent_genre_id, is_root }, {
+      columns: 'id,name,slug,description,parent_genre_id,is_root,updated_at', signal,
+    });
+  } catch (error) {
+    if (error.code !== '23505') throw error;
+    const latest = await readGenreCatalog(client, signal);
+    const match = findGenre(latest, name);
+    if (!match) throw error;
+    return { catalog: latest, genre: match, created: false };
+  }
+  try {
+    return { catalog: await readGenreCatalog(client, signal), genre, created: true };
+  } catch (error) {
+    if (signal.aborted) throw error;
+    // The insert returned the canonical row. It can be selected even if this refresh is interrupted.
+    return { catalog: [...catalog, genre], genre, created: true };
+  }
 }
 
 async function readSceneArtistIdentities(client, signal) {

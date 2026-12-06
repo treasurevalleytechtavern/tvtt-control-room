@@ -363,6 +363,9 @@ section.research-panel { padding: .8rem; }
 .genre-coverage { display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; margin: .65rem 0; }
 .genre-coverage dt { font-size: .85rem; }
 .genre-coverage dd { margin: .2rem 0 0; overflow-wrap: anywhere; }
+.genre-parent-picker { display: grid; gap: .35rem; min-width: 0; }
+.genre-parent-picker button { justify-self: start; }
+[data-genre-parent-queue] { margin-block: .75rem; }
 .research-review-labels, .research-finding-row {
   display: grid; grid-template-columns: minmax(7rem, 1fr) minmax(0, 2.2fr) minmax(10.5rem, 1fr);
   align-items: baseline; gap: .6rem 1rem;
