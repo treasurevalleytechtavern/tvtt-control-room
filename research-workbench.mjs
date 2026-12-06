@@ -1,5 +1,5 @@
 import { recordTypes } from './record-fields.mjs';
-import { researchTypes, researchFields, modes, outcomes, createAssignment, parseResults,
+import { researchTypes, researchFields, modes, outcomes, createAssignment, parseResults, isMissing,
   reviewFinding, approvedResearch, approvedPublicSources, cleanResearchUrl } from './research.mjs';
 import { loadResearchRecords, listSharedResearch, openSharedResearch, saveSharedResearch } from './research-data.mjs';
 
@@ -9,8 +9,41 @@ const options = (items, current) => items.map(([key, label]) =>
   `<option value="${escape(key)}"${key === current ? ' selected' : ''}>${escape(label)}</option>`).join('');
 const format = value => value == null ? '—' : typeof value === 'object' ? JSON.stringify(value, null, 2) : String(value);
 const json = data => JSON.stringify(data, null, 2);
+const sentenceCase = value => value.charAt(0).toUpperCase() + value.slice(1);
+const decisionFor = review => review?.decision || 'pending';
+const displayedValue = (finding, review) => review ? review.value : finding.value;
+const batchKinds = new Set(['text', 'textarea', 'url', 'email', 'enum', 'number', 'boolean', 'date', 'time']);
 const privateFormat = 'tvtt-private-research-workspace';
 const maxFileSize = 8 * 1024 * 1024;
+
+function valueSummary(field, value, finding) {
+  if (value == null) return finding ? outcomes[finding.status] : '—';
+  if (field.kind === 'boolean') return value ? 'Yes' : 'No';
+  if (field.kind === 'enum') return sentenceCase(String(value).replaceAll('_', ' '));
+  if (field.kind === 'matches' && Array.isArray(value)) return value.map(match =>
+    match.name + (match.status !== 'matched' ? ` (${match.status === 'uncertain' ? 'uncertain' : 'new candidate'})` : '')).join(' · ');
+  if (field.kind === 'media' && value.url) return [value.url, value.credit, `Permission ${value.permission?.status || 'unknown'}`].filter(Boolean).join(' · ');
+  if (Array.isArray(value)) return value.join(' · ');
+  return format(value);
+}
+
+function matchId(match, review, index, candidates) {
+  if (Array.isArray(review?.resolvedMatches)) return review.resolvedMatches[index] || '';
+  return match.status === 'matched' ? candidates[match.candidate_key]?.id || '' : '';
+}
+
+function valueEditor(field, value) {
+  const { kind } = field;
+  if (kind === 'boolean' || kind === 'enum') {
+    const choices = kind === 'boolean' ? [['true', 'Yes'], ['false', 'No']]
+      : field.choices.map(choice => [choice, sentenceCase(choice.replaceAll('_', ' '))]);
+    return `<select name="value">${options([['', 'No proposed value'], ...choices], String(value ?? ''))}</select>`;
+  }
+  if (['url', 'email', 'number', 'date', 'time', 'text'].includes(kind)) {
+    return `<input name="value" type="${kind}" value="${escape(value)}"${kind === 'number' ? ` step="${field.step || 'any'}"` : ''}>`;
+  }
+  return `<textarea rows="4" name="value">${escape(value == null ? '' : format(value))}</textarea>`;
+}
 
 function download(name, data) {
   const url = URL.createObjectURL(new Blob([json(data)], { type: 'application/json' }));
@@ -48,6 +81,10 @@ function restore(snapshot, project) {
 export function createResearchWorkbench(root, { getContext, onHandoff, onInspect }) {
   root.innerHTML = `
     <p data-research-status class="save-status" role="status"></p>
+    <section class="research-panel" data-review aria-label="Private review" hidden></section>
+    <details class="draft-section research-panel" data-setup open>
+    <summary><strong>Assignment setup and files</strong></summary>
+    <div>
     <section class="research-panel">
       <h2>Configure assignment</h2>
       <form data-research-config>
@@ -80,7 +117,8 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
       </div>
       <div data-packet></div>
     </section>
-    <section class="research-panel" data-review aria-label="Private review" hidden></section>`;
+    </div>
+    </details>`;
   const part = selector => root.querySelector(selector);
   const config = part('[data-research-config]');
   let assignment;
@@ -90,6 +128,7 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
   const editing = new Set();
   let busy = false;
   let selected = 0;
+  let pendingOnly = false;
   let controller = new AbortController();
   let queueRequest;
 
@@ -120,6 +159,7 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
   }
 
   function activeView() {
+    part('[data-setup]').open = !assignment?.results;
     part('[data-file="results"]').disabled = !assignment || Boolean(assignment.results);
     const packet = part('[data-packet]');
     packet.innerHTML = assignment ? `
@@ -128,49 +168,124 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
       <details class="draft-section"><summary>Preview outbound JSON</summary><div><pre>${escape(json(assignment.packet))}</pre></div></details>
       <div class="actions">
         <button type="button" class="primary" data-action="packet">Download research packet</button>
-        <button type="button" data-action="backup">Download private workbench file</button>
-        ${sharedAvailable ? '<button type="button" data-action="save-shared">Save to shared queue</button>' : ''}
+        ${assignment.results ? '' : saveButtons()}
       </div>
       <p class="count">Send ChatGPT the research packet. Keep the private workbench file for reopening this assignment in Control Room.</p>` : '';
     renderReview();
   }
+
+  function saveButtons() {
+    return `${sharedAvailable ? '<button type="button" data-action="save-shared">Save to shared queue</button>' : ''}
+      <button type="button" data-action="backup">Download private workbench file</button>`;
+  }
+
+  function currentReview() {
+    const target = assignment.targets[selected];
+    const { fields } = assignment.results.records[selected];
+    const reviews = assignment.reviews[target.key] || {};
+    const rows = researchFields(assignment.packet.record_type).filter(field => Object.hasOwn(fields, field.key))
+      .map(field => ({ field, finding: fields[field.key], review: reviews[field.key], target }));
+    return { target, rows };
+  }
+
+  const eligibleForBatch = ({ field, finding, review, target }) => decisionFor(review) === 'pending'
+    && finding.status === 'found' && batchKinds.has(field.kind) && isMissing(target.baseline[field.key])
+    && !isMissing(displayedValue(finding, review)) && !editing.has(field.key);
 
   function renderReview() {
     const panel = part('[data-review]');
     panel.hidden = !assignment?.results;
     panel.replaceChildren();
     if (panel.hidden) return;
-    const target = assignment.targets[selected];
-    const record = assignment.results.records[selected];
-    const reviews = assignment.reviews[target.key] || {};
-    const type = assignment.packet.record_type;
-    const { values, relationships } = approvedResearch(assignment, target.key);
-    const canOpen = Object.keys(values).length || (type === 'events' && Object.keys(relationships).length);
-    const counts = assignment.results.records.flatMap(row => Object.keys(row.fields)
-      .map(field => assignment.reviews[row.key]?.[field]?.decision || 'pending'));
-    panel.innerHTML = `<h2>Private review</h2>
-      <p class="count">${escape(assignment.results.provider)} · ${counts.filter(value => value === 'pending').length} pending ·
-      ${counts.filter(value => value === 'approved').length} approved · ${counts.filter(value => value === 'rejected').length} rejected</p>
-      <div class="event-fields"><label>Review record <select data-review-record>${options(assignment.targets.map((row, index) =>
-        [index, `${row.name} ${row.id ? '(existing)' : '(new candidate)'}`]), selected)}</select></label></div>
-      <div class="actions">
-        ${canOpen ? '<button type="button" class="primary" data-action="handoff">Open approved values in editor</button>' : ''}
-        ${target.id ? '<button type="button" data-action="inspect">Open current Core record</button>' : ''}
-        ${approvedPublicSources(assignment).length ? '<button type="button" data-action="references">Download approved references</button>' : ''}
+    const { target, rows } = currentReview();
+    panel.innerHTML = `<h2 tabindex="-1" data-review-heading>Review findings</h2>
+      <div class="research-review-toolbar">
+        <label>Record ${selected + 1} of ${assignment.targets.length} <select data-review-record>${options(assignment.targets.map((row, index) =>
+          [index, `${row.name} ${row.id ? '' : '(new candidate)'}`.trim()]), selected)}</select></label>
+        <div class="actions">
+          <button type="button" data-review-step="-1" ${selected === 0 ? 'disabled' : ''}>Previous record</button>
+          <button type="button" data-review-step="1" ${selected + 1 === assignment.targets.length ? 'disabled' : ''}>Next record</button>
+        </div>
       </div>
-      <p class="count">Review decisions are private. Saving in the existing editor may update a live record.</p>
-      ${researchFields(type).filter(field => Object.hasOwn(record.fields, field.key))
-        .map(field => findingForm(field, record.fields[field.key], reviews[field.key], target)).join('')}`;
+      <div class="research-review-toolbar research-review-filters">
+        <label class="checkbox"><input type="checkbox" data-pending-only ${pendingOnly ? 'checked' : ''}> Pending only</label>
+        <div class="actions">
+          <button type="button" data-action="approve-new" title="Approve found values for empty fields on this record"></button>
+          <span class="count" data-review-count role="status"></span>
+        </div>
+      </div>
+      <div class="research-review-labels" aria-hidden="true"><span>Field</span><span>Proposed value</span><span>Decision</span></div>
+      <div data-review-rows>${rows.map(findingRow).join('')}</div>
+      <p class="count" data-review-empty hidden>No pending fields for this record.</p>
+      <div class="actions research-review-actions">
+        <button type="button" class="primary" data-action="handoff" hidden>Open approved values in editor</button>
+        ${target.id ? '<button type="button" data-action="inspect">Open current Core record</button>' : ''}
+        <button type="button" data-action="references" hidden>Download approved references</button>
+        ${saveButtons()}
+        ${selected + 1 < assignment.targets.length ? '<button type="button" data-review-step="1">Continue to next record</button>' : ''}
+      </div>
+      <p class="count" data-review-unsaved hidden>Unsaved workbench changes</p>
+      <p class="count">Decisions stay private. Use the record editor to apply approved values.</p>`;
+    updateReviewControls();
   }
 
-  function findingForm(field, finding, review, target) {
+  function updateReviewControls() {
+    const { target, rows } = currentReview();
+    const counts = { pending: 0, approved: 0, rejected: 0 };
+    for (const row of rows) counts[decisionFor(row.review)]++;
+    const count = part('[data-review-count]');
+    count.textContent = `${counts.pending} pending · ${counts.approved} approved · ${counts.rejected} rejected`;
+    const newValues = rows.filter(eligibleForBatch).length;
+    const batch = part('[data-action="approve-new"]');
+    batch.hidden = !newValues;
+    batch.textContent = `Approve ${newValues} missing ${newValues === 1 ? 'field' : 'fields'}`;
+    part('[data-review-empty]').hidden = !pendingOnly || counts.pending > 0;
+    part('.research-review-labels').hidden = pendingOnly && counts.pending === 0;
+    const { values, relationships } = approvedResearch(assignment, target.key);
+    part('[data-action="handoff"]').hidden = !Object.keys(values).length
+      && !(assignment.packet.record_type === 'events' && Object.keys(relationships).length);
+    part('[data-action="references"]').hidden = !approvedPublicSources(assignment).length;
+    part('[data-review-unsaved]').hidden = !dirty;
+  }
+
+  function findingRow({ field, finding, review, target }) {
+    const value = displayedValue(finding, review);
     const previous = target.baseline[field.key];
-    const value = review ? review.value : finding.value;
+    const decision = decisionFor(review);
+    const title = sentenceCase(field.label);
+    const sourceCount = finding.sources.length;
+    const same = !isMissing(previous) && json(value) === json(previous);
+    const directory = field.ref && getContext()?.directory?.[field.ref];
+    const previousSummary = field.ref ? (Array.isArray(previous) ? previous : [previous])
+      .map(id => directory?.find(row => row.id === id)?.name || 'Linked record').join(' · ') : valueSummary(field, previous);
+    return `<article data-finding="${field.key}" data-decision="${decision}" class="research-finding" ${pendingOnly && decision !== 'pending' ? 'hidden' : ''}>
+      <div class="research-finding-row">
+        <div class="research-finding-name"><strong>${escape(title)}</strong>
+          ${finding.status !== 'found' && value != null ? `<small>${escape(outcomes[finding.status])} · corrected</small>` : ''}</div>
+        <div>
+          <p class="research-proposal">${escape(valueSummary(field, value, finding))}</p>
+          ${same ? '<small class="research-previous">Matches current value</small>' : isMissing(previous) ? ''
+            : `<small class="research-previous">Existing: ${escape(previousSummary)}</small>`}
+        </div>
+        <div class="research-decisions">
+          <label class="checkbox"><input type="checkbox" data-approve aria-label="Approve ${escape(title)}" ${decision === 'approved' ? 'checked' : ''}> Approve</label>
+          <button type="button" data-reject aria-label="${decision === 'rejected' ? 'Undo rejection of' : 'Reject'} ${escape(title)}">${decision === 'rejected' ? 'Undo rejection' : 'Reject'}</button>
+        </div>
+      </div>
+      <details data-finding-details class="research-finding-details">
+        <summary aria-label="Details for ${escape(title)}">Details${sourceCount ? ` · ${sourceCount} ${sourceCount === 1 ? 'source' : 'sources'}` : ''}</summary>
+      </details>
+    </article>`;
+  }
+
+  function findingForm({ field, finding, review, target }) {
+    const previous = target.baseline[field.key];
+    const value = displayedValue(finding, review);
     const typedJson = !['url', 'text', 'textarea', 'date', 'time', 'email', 'enum'].includes(field.kind);
     const directory = getContext()?.directory?.[field.ref] || [];
     const matchInputs = field.kind === 'matches' && Array.isArray(value) ? value.map((match, index) => {
       const proposed = assignment.matches[match.candidate_key];
-      const suggestedId = review?.resolvedMatches?.[index] || (match.status === 'matched' ? proposed?.id : '');
+      const suggestedId = matchId(match, review, index, assignment.matches);
       const choices = directory.filter(row => row.id === suggestedId || row.name.toLowerCase() === match.name.toLowerCase());
       if (proposed && !choices.some(row => row.id === proposed.id)) choices.push(proposed);
       return `<label>${escape(match.name)} <select name="match-${index}">
@@ -182,23 +297,24 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
         <span class="count"> · ${escape(source.accessed_on)}</span><p>${escape(source.evidence)}</p>
         ${target.wasPublic ? `<label class="checkbox"><input type="checkbox" name="public-source" value="${index}" ${review?.publicSources.includes(index) ? 'checked' : ''}>
           Approve for public references</label>` : ''}</li>`).join('');
-    return `<details class="draft-section" data-finding="${field.key}">
-      <summary><strong>${escape(field.label)}</strong><span>${escape(outcomes[finding.status])} · ${escape(review?.decision || 'pending')}</span></summary>
-      <div><p>At assignment time</p><pre>${escape(format(previous))}</pre>
+    return `<div class="research-finding-body">
+        <p><strong>${escape(outcomes[finding.status])}</strong></p>
+        ${isMissing(previous) ? '' : `<p>Value at assignment time</p><pre>${escape(format(previous))}</pre>`}
         ${finding.notes ? `<p>${escape(finding.notes)}</p>` : ''}
         ${review && format(review.value) !== format(finding.value) ? `<details><summary>Original research value</summary><pre>${escape(format(finding.value))}</pre></details>` : ''}
         ${sources ? `<ul class="research-sources">${sources}</ul>` : ''}
         <form data-finding-form="${field.key}" data-json="${typedJson}">
           <div class="event-fields">
-            <label class="full-field">Proposed value${typedJson ? ' (JSON)' : ''}<textarea rows="3" name="value">${escape(value == null ? '' : format(value))}</textarea></label>
+            <label class="full-field">Proposed value${['matches', 'media', 'urls'].includes(field.kind) ? ' (JSON)' : ''}${valueEditor(field, value)}</label>
             ${matchInputs}
-            <label>Decision <select name="decision">${options([['pending', 'Pending'], ['approved', 'Approve'], ['rejected', 'Reject']], review?.decision || 'pending')}</select></label>
             <label>Review note <textarea rows="2" maxlength="8000" name="note">${escape(review?.note)}</textarea></label>
           </div>
           ${field.kind === 'matches' ? '<p class="count">Check the Core match for each proposed relationship. Save any edits to the proposed JSON before selecting a match.</p>' : ''}
           ${field.kind === 'media' ? '<p class="count">Media stays in evidence review. Use the existing media workflow to release files with documented permission.</p>' : ''}
-          <button type="submit">Save field review</button><p class="save-status" role="status"></p>
-        </form></div></details>`;
+          <div class="actions"><button type="submit" value="save">Save changes</button>
+            <button type="submit" value="approved">Save and approve</button></div>
+          <p class="save-status" role="status"></p>
+        </form></div>`;
   }
 
   function canReplace() {
@@ -212,7 +328,83 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
     dirty = unsaved;
     editing.clear();
     selected = 0;
+    pendingOnly = false;
     activeView();
+  }
+
+  function goToRecord(index, step) {
+    if (busy || index === selected || index < 0 || index >= assignment.targets.length) {
+      part('[data-review-record]').value = String(selected);
+      return;
+    }
+    if (editing.size && !confirm('Discard unsaved field edits?')) {
+      part('[data-review-record]').value = String(selected);
+      return;
+    }
+    selected = index;
+    editing.clear();
+    renderReview();
+    const direction = step && part(`[data-review-step="${step}"]`);
+    (direction && !direction.disabled ? direction : part('[data-review-record]')).focus();
+  }
+
+  function findRow(key) {
+    return currentReview().rows.find(row => row.field.key === key);
+  }
+
+  function storeReview(row, review) {
+    (assignment.reviews[row.target.key] ||= {})[row.field.key] = review;
+    row.review = review;
+    dirty = true;
+  }
+
+  function makeQuickDecision(row, decision) {
+    const { field, review, finding, target } = row;
+    return reviewFinding(assignment, target.key, field, {
+      decision, raw: displayedValue(finding, review) ?? undefined, note: review?.note || '',
+      publicSources: review?.publicSources || [], resolvedMatches: review?.resolvedMatches,
+    });
+  }
+
+  function replaceRow(row, focus) {
+    const old = part(`[data-finding="${row.field.key}"]`);
+    const details = old.querySelector('[data-finding-details]');
+    const template = document.createElement('template');
+    template.innerHTML = findingRow(row);
+    const refreshed = template.content.firstElementChild;
+    if (details.open && !refreshed.hidden) {
+      const newDetails = refreshed.querySelector('[data-finding-details]');
+      newDetails.insertAdjacentHTML('beforeend', findingForm(row));
+      newDetails.open = true;
+    }
+    let next = old.nextElementSibling;
+    while (next?.hidden) next = next.nextElementSibling;
+    old.replaceWith(refreshed);
+    if (focus) {
+      const control = refreshed.hidden ? next?.querySelector('[data-approve]') || part('[data-pending-only]')
+        : refreshed.querySelector(focus);
+      control?.focus({ preventScroll: !refreshed.hidden });
+    }
+  }
+
+  function quickDecision(control, decision) {
+    const key = control.closest('[data-finding]').dataset.finding;
+    const row = findRow(key);
+    const approval = control.matches('[data-approve]');
+    if (approval) control.checked = decisionFor(row.review) === 'approved';
+    if (busy) return;
+    if (editing.has(key)) {
+      say('Save the edits in Details for this field first.', true);
+      return;
+    }
+    try {
+      storeReview(row, makeQuickDecision(row, decision));
+      replaceRow(row, approval ? '[data-approve]' : '[data-reject]');
+      updateReviewControls();
+      say('');
+    } catch (error) {
+      say(error.message, true);
+    }
   }
 
   async function run(operation) {
@@ -274,10 +466,28 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
 
   root.addEventListener('input', event => {
     const finding = event.target.closest('[data-finding]');
-    if (finding) editing.add(finding.dataset.finding);
+    if (finding && event.target.closest('.research-finding-body') && !editing.has(finding.dataset.finding)) {
+      editing.add(finding.dataset.finding);
+      updateReviewControls();
+    }
   });
+  root.addEventListener('toggle', event => {
+    const details = event.target;
+    if (details.matches('[data-finding-details]') && details.open && !details.querySelector('form')) {
+      details.insertAdjacentHTML('beforeend', findingForm(findRow(details.closest('[data-finding]').dataset.finding)));
+    }
+  }, true);
   root.addEventListener('change', event => {
     const control = event.target;
+    if (control.matches('[data-approve]')) return quickDecision(control, control.checked ? 'approved' : 'pending');
+    if (control.matches('[data-pending-only]')) {
+      pendingOnly = control.checked;
+      for (const row of part('[data-review-rows]').children) {
+        row.hidden = pendingOnly && row.dataset.decision !== 'pending' && !editing.has(row.dataset.finding);
+      }
+      updateReviewControls();
+      return;
+    }
     if (control === config.elements.type) fieldPicker();
     if (control === config.elements.mode) listHint();
     if (control.matches('[data-field-group]')) {
@@ -291,14 +501,8 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
       toggle.indeterminate = !toggle.checked && all.some(input => input.checked);
     }
     if (control.matches('[data-review-record]')) {
-      if (editing.size && !confirm('Discard unsaved field edits?')) {
-        control.value = String(selected);
-        return;
-      }
-      selected = Number(control.value);
-      editing.clear();
-      renderReview();
-      part('[data-review-record]').focus();
+      goToRecord(Number(control.value));
+      return;
     }
     if (!control.dataset.file) return;
     const file = control.files[0];
@@ -311,12 +515,14 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
         if (data.format !== privateFormat || data.version !== 1) throw new Error('Choose a private workbench file.');
         setAssignment(restore(data.snapshot, context.project), data.revision || 0);
         say('Private assignment opened.');
+        part('[data-review-heading]')?.focus();
       } else {
         if (!assignment || assignment.results) throw new Error('Open an assignment that is awaiting results.');
         assignment.results = parseResults(assignment, data);
         dirty = true;
         activeView();
         say('Results imported for private review.');
+        part('[data-review-heading]').focus();
       }
     });
   });
@@ -326,34 +532,31 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
     if (!form.dataset.findingForm) return;
     event.preventDefault();
     if (busy) return;
-    const field = researchFields(assignment.packet.record_type).find(item => item.key === form.dataset.findingForm);
-    const target = assignment.targets[selected];
+    const row = findRow(form.dataset.findingForm);
+    const { field, finding, target, review: previous } = row;
     const feedback = form.querySelector('[role=status]');
     try {
       const details = form.closest('[data-finding]');
       const publicSources = [...details.querySelectorAll('[name=public-source]:checked')].map(input => Number(input.value));
-      const previous = assignment.reviews[target.key]?.[field.key];
-      const original = assignment.results.records[selected].fields[field.key];
+      const priorValue = displayedValue(finding, previous);
       const raw = form.elements.value.value.trim();
-      if (!raw && (previous?.value ?? original.value) != null) throw new Error('Enter a corrected value or reject the finding.');
+      if (!raw && priorValue != null) throw new Error('Enter a corrected value or reject the finding.');
       const parsed = raw ? form.dataset.json === 'true' ? JSON.parse(raw) : raw : undefined;
-      const sameMatches = field.kind === 'matches' && json(parsed) === json(previous?.value ?? original.value);
+      const sameValue = json(parsed ?? null) === json(priorValue);
+      const sameMatches = field.kind === 'matches' && Array.isArray(parsed) && sameValue;
       const resolvedMatches = sameMatches ? parsed.map((_, index) =>
         form.elements.namedItem(`match-${index}`)?.value || null) : undefined;
-      const review = reviewFinding(assignment, target.key, field, { decision: form.elements.decision.value,
+      const changedMatch = sameMatches && parsed.some((match, index) =>
+        (resolvedMatches[index] || '') !== matchId(match, previous, index, assignment.matches));
+      const decision = event.submitter?.value === 'approved' ? 'approved'
+        : sameValue && !changedMatch ? decisionFor(previous) : 'pending';
+      const review = reviewFinding(assignment, target.key, field, { decision,
         raw: parsed, note: form.elements.note.value, publicSources, resolvedMatches });
-      (assignment.reviews[target.key] ||= {})[field.key] = review;
-      dirty = true;
+      storeReview(row, review);
       editing.delete(field.key);
-      if (editing.size) {
-        const wrapper = document.createElement('template');
-        wrapper.innerHTML = findingForm(field, original, review, target);
-        details.replaceWith(wrapper.content);
-      } else activeView();
-      const saved = part(`[data-finding="${field.key}"]`);
-      saved.open = true;
-      saved.querySelector('[role=status]').textContent = 'Field review saved to this workbench.';
-      saved.querySelector('summary').focus();
+      replaceRow(row, 'summary');
+      updateReviewControls();
+      say(decision === 'approved' ? 'Field approved.' : 'Field changes saved to this workbench.');
     } catch (error) {
       feedback.textContent = error.message;
       feedback.classList.add('error');
@@ -361,6 +564,10 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
   });
 
   root.addEventListener('click', event => {
+    const step = event.target.closest('[data-review-step]');
+    if (step) return goToRecord(selected + Number(step.dataset.reviewStep), step.dataset.reviewStep);
+    const reject = event.target.closest('[data-reject]');
+    if (reject) return quickDecision(reject, reject.closest('[data-finding]').dataset.decision === 'rejected' ? 'pending' : 'rejected');
     const action = event.target.closest('[data-action]')?.dataset.action;
     if (!action || busy) return;
     if (action === 'refresh-shared') return void refreshShared();
@@ -371,15 +578,34 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
         if (signal.aborted) return;
         setAssignment(restore(row.snapshot, context.project), row.revision);
         say('Shared assignment opened.');
+        part('[data-review-heading]')?.focus();
       });
     }
     if (!assignment) return;
+    if (action === 'approve-new') {
+      const eligible = currentReview().rows.filter(eligibleForBatch);
+      try {
+        const approvals = eligible.map(row => [row, makeQuickDecision(row, 'approved')]);
+        for (const [row, review] of approvals) {
+          storeReview(row, review);
+          replaceRow(row);
+        }
+        updateReviewControls();
+        const next = part('[data-finding][data-decision="pending"] [data-approve]');
+        (next || part('[data-pending-only]')).focus({ preventScroll: true });
+        say(`${approvals.length} ${approvals.length === 1 ? 'field' : 'fields'} approved for this record.`);
+      } catch (error) {
+        say(error.message, true);
+      }
+      return;
+    }
     const prefix = `tvtt-${assignment.packet.record_type}-${assignment.packet.assignment_id.slice(0, 8)}`;
     if (action === 'packet') return download(`${prefix}-packet.json`, assignment.packet);
     if (editing.size) return say('Save each edited field review before continuing.', true);
     if (action === 'backup') {
       download(`${prefix}-PRIVATE.json`, { format: privateFormat, version: 1, revision, snapshot: assignment });
       dirty = false;
+      if (assignment.results) updateReviewControls();
       return say('Private workbench file downloaded.');
     }
     if (action === 'references') return download(`${prefix}-approved-references.json`, approvedPublicSources(assignment));
@@ -389,6 +615,7 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
       if (signal.aborted) return;
       revision++;
       dirty = false;
+      if (assignment.results) updateReviewControls();
       say('Private assignment saved to the shared queue.');
       void refreshShared();
     });
