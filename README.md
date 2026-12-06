@@ -135,7 +135,7 @@ Apply the [venue page content migration](supabase/migrations/20261202000400_cont
 The **Artists** and **Venues** lists have a **Scene directory** filter. Choose **Pending publication** to see included records that still need confirmation. Use **Open Scene page** to check a page, then **Confirm published** from the same row. Apply the [Scene publication queue migration](supabase/migrations/20261204000400_control_room_scene_publication_queue.sql) to enable the list controls.
 
 1. In **Venues**, open an active venue and expand **Publish to TVTT Scene**. Check **Include in TVTT Scene Venue Registry**, then **Save inclusion**. The first save reserves the venue's existing slug for Scene.
-2. Choose **Generate venue HTML** and review the content preview. It uses the saved venue details, official links, optional page content, visitor information, and positioned images. Media images must be published, ready, publicly reachable, and past any announcement date. Private images are omitted. The existing profile image URL is used when no Media image is designated as the main image.
+2. Choose **Generate venue HTML** and review the content preview. Image 1 leads the profile. Image 2 appears beside the first editorial section when both are available, and the remaining images appear in position order in the gallery. Media images must be published, ready, publicly reachable, and past any announcement date. Private images are omitted. The existing profile image URL is used when no Media image is designated as the main image.
 3. Choose **Download index.html**, add it at the shown path in Scene, and deploy it manually. After GitHub Pages serves the file at the listed URL, choose **Confirm page is published**. The profile and live event list become available after confirmation.
 4. Download and publish the updated `venues/sitemap.xml` after confirming or unpublishing. Regenerate and replace a page after changing the venue's content or imagery. To remove a venue, clear inclusion and save, then delete the deployed page and update the venue sitemap. Deactivation also clears publication confirmation.
 
@@ -143,7 +143,7 @@ Apply the [venue directory migration](supabase/migrations/20261202000500_tvtt_ve
 
 ### Scene repository handoff
 
-The generated file reuses Scene's deployed `/assets/config.mjs`, `/assets/show-card.mjs`, `/assets/site.css`, and favicon. Include the `assets/scene.css` file from the Scene checkout when releasing the new layout. Place the generated file at `venues/<slug>/index.html` and the separate venue sitemap at `venues/sitemap.xml`. To make venue pages discoverable from Scene navigation, add a venue landing page and link it from Scene. A landing page can use `read_tvtt_venue_directory` without a venue ID to list confirmed venues. A sitemap reference in Scene's `robots.txt` or sitemap index can expose the venue sitemap independently of the artist sitemap.
+The generated file uses Scene's deployed `/assets/venue.css` and `/assets/venue-profile.mjs` for the venue layout and live show listings. Place the generated file at `venues/<slug>/index.html` and the separate venue sitemap at `venues/sitemap.xml`. The existing Scene venue directory lists confirmed profiles at `/venues/`.
 
 ## What to test
 
