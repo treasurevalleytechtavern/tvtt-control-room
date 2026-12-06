@@ -356,6 +356,10 @@ section.research-panel { padding: .8rem; }
 .research-apply-bar { margin-block: .65rem; }
 .research-apply-confirm { padding: .8rem 1rem 1rem; }
 .research-apply-confirm .actions { justify-content: flex-end; margin-top: .75rem; }
+.genre-review-card { min-width: 0; margin: .7rem 0; padding: .65rem; border: 1px solid var(--line); border-radius: var(--radius); }
+.genre-review-card-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: .35rem .75rem; }
+.genre-review-approve { display: flex; align-items: baseline; gap: .4rem; margin: .35rem 0; }
+.genre-review-card summary { cursor: pointer; width: fit-content; }
 .research-review-labels, .research-finding-row {
   display: grid; grid-template-columns: minmax(7rem, 1fr) minmax(0, 2.2fr) minmax(10.5rem, 1fr);
   align-items: baseline; gap: .6rem 1rem;

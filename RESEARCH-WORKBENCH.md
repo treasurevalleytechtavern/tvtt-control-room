@@ -17,6 +17,14 @@ Open **Research Workbench** in the platform administrator sidebar. The configura
 - Use **Start another assignment** when the record list or requested fields change. Open that assignment before uploading its results.
 - Use **Archive review** to close an assignment and retain its history. Reopen a saved review under **Shared assignments** with **Archived only** checked. Unsaved assignments can be preserved with **Download private workbench file**.
 
+## Review artist genres
+
+Choose **Artist genre classification** as the research workflow. Use a batch for artists missing genre information or review existing classifications. The packet requests one sourced primary genre and every reliably supported secondary genre. Import its results and review one artist at a time.
+
+Core matches are refreshed before each record. Confirm the role and, for any new or incomplete genre, approve its description and select a parent or explicitly confirm it is a root. **Save genres and next** saves the classification before opening the next artist, so newly created genres can be reused. A previous primary stays linked as secondary when you choose a replacement.
+
+Use **Genre catalog cleanup** to find and complete existing genres with missing descriptions or hierarchy. The [genre review SQL](supabase/proposals/006_genre_review.sql) adds an explicit root marker and an administrator-only transaction for saving taxonomy and artist links together. Preview and packet exchange are available before the SQL is installed. Existing tasks and old research packets retain their original format.
+
 ## Staged database changes
 
 The workbench can run with private files immediately. The [shared queue SQL proposal](supabase/proposals/005_research_workbench.sql) adds an administrator-only append-only revision store, a latest-revision view, and a transactional save RPC. Apply it in staging first. Validate denial for anonymous and client users, shared visibility across administrators, retry handling, stale revisions, and immutable imported evidence. The proposal does not change canonical records or publication policies.

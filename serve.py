@@ -55,6 +55,7 @@ PUBLIC_FILES = {
     "/research.mjs",
     "/research-data.mjs",
     "/research-apply.mjs",
+    "/genre-review.mjs",
     "/research-workbench.mjs",
     "/event-draft.mjs",
     "/event-editor.mjs",

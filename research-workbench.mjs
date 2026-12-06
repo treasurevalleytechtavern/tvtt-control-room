@@ -2,9 +2,11 @@ import { recordTypes } from './record-fields.mjs';
 import { researchTypes, researchFields, modes, outcomes, createAssignment, importResearchResults, isMissing,
   reviewFinding, approvedResearch, approvedPublicSources, cleanResearchUrl, activeResearch, researchHistory,
   researchArchivedAt, setResearchArchived, validateResearchHistory, researchApplications,
-  saveResearchApplications, lastResearchApplication } from './research.mjs';
-import { loadResearchRecords, listSharedResearch, openSharedResearch, saveSharedResearch } from './research-data.mjs';
+  saveResearchApplications, lastResearchApplication, saveGenreReview, currentGenreReviews } from './research.mjs';
+import { loadResearchRecords, listSharedResearch, openSharedResearch, saveSharedResearch,
+  loadGenreAssignment, saveGenreResearch } from './research-data.mjs';
 import { applyApprovedResearch, researchApplyPlan } from './research-apply.mjs';
+import { genreWorkflows, genreField, isGenreWorkflow, mountGenreReview } from './genre-review.mjs';
 
 const escape = value => String(value ?? '').replace(/[&<>"']/g, char =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
@@ -92,7 +94,8 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
       <h2>Configure assignment</h2>
       <form data-research-config>
         <div class="event-fields">
-          <label>Record type <select name="type">${options(researchTypes.map(key => [key, recordTypes[key].label]))}</select></label>
+          <label>Research workflow <select name="workflow">${options([['', 'General research'], ...Object.entries(genreWorkflows)])}</select></label>
+          <label data-record-type>Record type <select name="type">${options(researchTypes.filter(key => key !== 'genres').map(key => [key, recordTypes[key].label]))}</select></label>
           <label>Research mode <select name="mode">${options(Object.entries(modes))}</select></label>
           <label>Records per batch <select name="limit">${options([[5, 5], [10, 10], [20, 20], [50, 50]], 10)}</select></label>
         </div>
@@ -156,12 +159,24 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
   }
 
   function fieldPicker() {
+    const workflow = config.elements.workflow.value;
+    const container = part('[data-research-fields]');
+    part('[data-record-type]').hidden = container.hidden = Boolean(workflow);
+    const mode = config.elements.mode;
+    const modeChoices = workflow === 'artist_genres'
+      ? [['missing', 'Find artists missing genre information'], ['verify', 'Review existing artist genres']]
+      : workflow === 'genre_catalog'
+        ? [['missing', 'Find genres missing a description or parent'], ['verify', 'Review existing genre entries']]
+        : Object.entries(modes);
+    mode.innerHTML = options(modeChoices, mode.value);
+    if (workflow) { container.replaceChildren(); return; }
     const groups = new Map();
     for (const field of researchFields(config.elements.type.value)) {
+      if (['artist_genres', 'event_genres', 'genre_classification'].includes(field.key)) continue;
       if (!groups.has(field.group)) groups.set(field.group, []);
       groups.get(field.group).push(field);
     }
-    part('[data-research-fields]').innerHTML = `<fieldset class="record-fieldset"><legend>Fields to research</legend>
+    container.innerHTML = `<fieldset class="record-fieldset"><legend>Fields to research</legend>
       ${[...groups].map(([group, fields], index) => `<details class="draft-section" ${index ? '' : 'open'}>
         <summary>${escape(group)}</summary><div class="research-options">
         <label class="checkbox"><input type="checkbox" data-field-group> Select this group</label>
@@ -170,7 +185,9 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
   }
 
   function listHint() {
-    part('[data-list-hint]').textContent = config.elements.mode.value === 'identify'
+    part('[data-list-hint]').textContent = config.elements.workflow.value
+      ? 'Optional. Enter existing records to review, or leave blank for a batch from Core.'
+      : config.elements.mode.value === 'identify'
       ? 'One per line. Use | for an optional public clue.'
       : 'Optional. Leave blank to select existing public records automatically.';
   }
@@ -231,6 +248,10 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
         </div>`;
       return;
     }
+    if (isGenreWorkflow(assignment)) {
+      renderGenreWorkflow(panel);
+      return;
+    }
     const { target, rows } = currentReview();
     const coreId = target.id || researchApplications(assignment)[target.key]?.id;
     panel.innerHTML = `<h2 tabindex="-1" data-review-heading>Review findings</h2>
@@ -276,6 +297,61 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
     updateReviewControls();
   }
 
+  function renderGenreWorkflow(panel) {
+    const target = assignment.targets[selected];
+    const completed = currentGenreReviews(assignment);
+    panel.innerHTML = `<h2 tabindex="-1" data-review-heading>${escape(genreWorkflows[assignment.packet.workflow])}</h2>
+      <div class="actions research-review-intake">
+        <button type="button" data-action="upload-update">Upload updated JSON</button>
+        <button type="button" data-action="new-assignment">Start another assignment</button>
+        <button type="button" data-action="archive">Archive review</button>
+      </div>
+      <h3>${escape(target.name)} · ${selected + 1} of ${assignment.targets.length}</h3>
+      <p class="count">${Object.keys(completed).length} of ${assignment.targets.length} saved to Core${completed[target.key] ? ' · This record is saved' : ''}</p>
+      <div data-genre-review></div>
+      <div class="actions research-review-actions">
+        <button type="button" data-action="retry-genre">Refresh genre matches</button>${saveButtons()}
+      </div>`;
+    const genrePanel = panel.querySelector('[data-genre-review]');
+    const context = getContext();
+    if (!context?.client) return;
+    const signal = controller.signal;
+    void mountGenreReview(genrePanel, { assignment, index: selected, client: context.client, signal,
+      onEdit: () => editing.add('genre-review'),
+      onNavigate: index => goToRecord(index),
+      onSave: plan => void run(async (saveSignal, context) => {
+        panel.inert = true;
+        try {
+          say('Saving genre review to TVTT Core…');
+          const links = await saveGenreResearch(context.client, plan, saveSignal);
+          if (saveSignal.aborted) return;
+          assignment = saveGenreReview(assignment, target.key, { changes: plan.changes, links,
+            importedAt: activeResearch(assignment).importedAt, savedAt: new Date().toISOString() });
+          dirty = true;
+          editing.delete('genre-review');
+          let historyError = false;
+          if (sharedAvailable || revision > 0) {
+            try { await persistShared(context.client, saveSignal); } catch { historyError = true; }
+          }
+          if (saveSignal.aborted) return;
+          if (selected + 1 < assignment.targets.length) selected++;
+          else onApplied?.();
+          renderReview();
+          say(historyError ? 'Genres saved in Core. The private workbench history still needs to be saved.'
+            : `Genres saved for ${target.name}.`, historyError);
+        } finally {
+          panel.inert = false;
+        }
+        part('[data-review-heading]')?.focus();
+      }),
+    }).catch(error => {
+      if (!signal.aborted && genrePanel.isConnected) {
+        genrePanel.innerHTML = `<p class="error" role="status">${escape(error.message)}</p>
+          <button type="button" data-action="retry-genre">Retry genre lookup</button>`;
+      }
+    });
+  }
+
   function renderBatchReport() {
     if (!batchReport.length) return '';
     const labels = { created: 'Created', updated: 'Updated', 'already-applied': 'Already current',
@@ -291,6 +367,7 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
   }
 
   function updateReviewControls() {
+    if (isGenreWorkflow(assignment)) return;
     const { target, rows } = currentReview();
     const counts = { pending: 0, approved: 0, rejected: 0 };
     for (const row of rows) counts[decisionFor(row.review)]++;
@@ -396,24 +473,31 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
     batchReport = lastResearchApplication(next);
     editing.clear();
     selected = 0;
+    if (isGenreWorkflow(next)) {
+      const completed = currentGenreReviews(next);
+      const pending = next.targets.findIndex(target => !completed[target.key]);
+      if (pending >= 0) selected = pending;
+    }
     pendingOnly = false;
     activeView();
   }
 
   function goToRecord(index, step) {
     if (busy || index === selected || index < 0 || index >= assignment.targets.length) {
-      part('[data-review-record]').value = String(selected);
+      const picker = part('[data-review-record]');
+      if (picker) picker.value = String(selected);
       return;
     }
     if (editing.size && !confirm('Discard unsaved field edits?')) {
-      part('[data-review-record]').value = String(selected);
+      const picker = part('[data-review-record]');
+      if (picker) picker.value = String(selected);
       return;
     }
     selected = index;
     editing.clear();
     renderReview();
     const direction = step && part(`[data-review-step="${step}"]`);
-    (direction && !direction.disabled ? direction : part('[data-review-record]')).focus();
+    (direction && !direction.disabled ? direction : part('[data-review-record]') || part('[data-review-heading]'))?.focus();
   }
 
   function findRow(key) {
@@ -571,14 +655,15 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
     const form = new FormData(config);
     const lines = form.get('lines').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
     if (lines.length && !form.has('publicOnly')) return say('Confirm the list contains public names and clues before preparing the packet.', true);
-    const keys = form.getAll('field');
+    const workflow = form.get('workflow');
+    const keys = workflow ? [genreField(workflow)] : form.getAll('field');
     if (!keys.length) return say('Select at least one research field.', true);
     void run(async (signal, context) => {
       say('Loading Core records and published context…');
-      const type = form.get('type');
-      const data = await loadResearchRecords(context.client, type, context.scope, signal);
+      const type = workflow === 'artist_genres' ? 'artists' : workflow === 'genre_catalog' ? 'genres' : form.get('type');
+      const data = await (workflow ? loadGenreAssignment : loadResearchRecords)(context.client, type, context.scope, signal);
       if (signal.aborted) return;
-      const next = createAssignment({ type, keys, mode: form.get('mode'), limit: Number(form.get('limit')), lines, ...data });
+      const next = createAssignment({ type, keys, mode: form.get('mode'), limit: Number(form.get('limit')), lines, workflow, ...data });
       setAssignment({ ...next, project: context.project, scope: context.scope }, 0, true);
       say('Packet ready. Download it for ChatGPT and save a private copy for importing the results later.');
     });
@@ -609,7 +694,7 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
       updateReviewControls();
       return;
     }
-    if (control === config.elements.type) fieldPicker();
+    if (control === config.elements.type || control === config.elements.workflow) { fieldPicker(); listHint(); }
     if (control === config.elements.mode) listHint();
     if (control.matches('[data-field-group]')) {
       for (const input of control.closest('details').querySelectorAll('[name=field]')) input.checked = control.checked;
@@ -718,6 +803,11 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
       });
     }
     if (!assignment) return;
+    if (action === 'retry-genre') {
+      if (editing.has('genre-review') && !confirm('Discard unsaved genre choices and refresh from Core?')) return;
+      editing.delete('genre-review');
+      return renderReview();
+    }
     if (action === 'apply') {
       if (editing.size) return say('Save each edited field before applying approved changes.', true);
       const plan = researchApplyPlan(assignment);

@@ -27,6 +27,7 @@ export async function loadResearchRecords(client, type, scope, signal) {
   const columns = new Set(['id', 'name', 'updated_at']);
   const relations = [];
   for (const { key } of fields) {
+    if (['genre_classification', 'genre_metadata'].includes(key)) continue;
     if (Object.hasOwn(related, key)) relations.push(key);
     else if (key === 'logo') columns.add('logo_url');
     else if (key === 'profile_image') columns.add('profile_image_url');
@@ -52,6 +53,58 @@ export async function loadResearchRecords(client, type, scope, signal) {
     row.profile_image = row.profile_image_url;
   }
   return { rows, published: Object.fromEntries(publicPairs) };
+}
+
+const genreComplete = genre => Boolean(genre?.description?.trim() && (genre.parent_genre_id || genre.is_root));
+
+export async function readGenreReview(client, signal, artistId) {
+  const [catalog, links] = await Promise.all([
+    readRows(client, 'genres', '*', 'id', signal),
+    artistId ? readRows(client, 'artist_genres', 'genre_id,is_primary', 'genre_id', signal, [['artist_id', artistId]]) : [],
+  ]);
+  return { catalog, links, saveAvailable: catalog.some(row => Object.hasOwn(row, 'is_root')) };
+}
+
+export async function loadGenreAssignment(client, type, scope, signal) {
+  const { catalog } = await readGenreReview(client, signal);
+  const byId = new Map(catalog.map(genre => [genre.id, genre]));
+  // A genre packet shares taxonomy names and parent names. Internal IDs and descriptions stay private.
+  const taxonomy = catalog.map(genre => ({ genre_id: genre.id, name: genre.name,
+    parent_name: byId.get(genre.parent_genre_id)?.name || null }));
+  if (type === 'genres') {
+    return { rows: catalog.map(genre => ({ ...genre, genreNeedsReview: !genreComplete(genre) })), published: { genres: taxonomy } };
+  }
+  const [artists, published, links, publicLinks] = await Promise.all([
+    readRows(client, 'artists', 'id,name,updated_at', 'id', signal, scope ? [['organization_id', scope]] : []),
+    readRows(client, 'published_artists', 'artist_id,name,artist_type,city,region,country,website_url', 'artist_id', signal),
+    readRows(client, 'artist_genres', 'artist_id,genre_id,is_primary', 'artist_id,genre_id', signal),
+    readRows(client, 'published_artist_genres', 'artist_id,genre_id,genre_name,is_primary', 'artist_id,genre_id', signal),
+  ]);
+  const byArtist = new Map();
+  for (const { artist_id, genre_id, is_primary } of links) {
+    if (!byArtist.has(artist_id)) byArtist.set(artist_id, []);
+    byArtist.get(artist_id).push({ genre_id, is_primary });
+  }
+  const publicByArtist = new Map(published.map(artist => [artist.artist_id, artist]));
+  for (const { artist_id, genre_name, is_primary } of publicLinks) {
+    const artist = publicByArtist.get(artist_id);
+    if (artist) (artist.genres ||= []).push({ name: genre_name, role: is_primary ? 'primary' : 'secondary' });
+  }
+  return { rows: artists.map(artist => {
+    const current = byArtist.get(artist.id) || [];
+    return { ...artist, genre_classification: current,
+      genreNeedsReview: !current.some(link => link.is_primary) || current.some(link => !genreComplete(byId.get(link.genre_id))) };
+  }), published: { artists: published, genres: taxonomy } };
+}
+
+export async function saveGenreResearch(client, { artistId, links, changes }, signal) {
+  const { data, error } = await client.rpc('save_control_room_genre_review', {
+    target_artist: artistId, expected_links: links, changes,
+  }).abortSignal(signal);
+  if (error?.code === 'PGRST202') throw new Error('Genre review is ready. Install the genre review SQL before saving classifications.');
+  if (error) throw new Error(error.message || 'Could not save genre review.');
+  if (!Array.isArray(data) || data.length !== changes.length) throw new Error('Core did not confirm the genre save. Refresh genre matches before retrying.');
+  return data;
 }
 
 export async function listSharedResearch(client, signal, { archived = false } = {}) {
