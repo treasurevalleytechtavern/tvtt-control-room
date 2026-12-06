@@ -1,6 +1,7 @@
 import { recordTypes } from './record-fields.mjs';
-import { researchTypes, researchFields, modes, outcomes, createAssignment, parseResults, isMissing,
-  reviewFinding, approvedResearch, approvedPublicSources, cleanResearchUrl } from './research.mjs';
+import { researchTypes, researchFields, modes, outcomes, createAssignment, importResearchResults, isMissing,
+  reviewFinding, approvedResearch, approvedPublicSources, cleanResearchUrl, activeResearch, researchHistory,
+  researchArchivedAt, setResearchArchived, validateResearchHistory } from './research.mjs';
 import { loadResearchRecords, listSharedResearch, openSharedResearch, saveSharedResearch } from './research-data.mjs';
 
 const escape = value => String(value ?? '').replace(/[&<>"']/g, char =>
@@ -14,7 +15,6 @@ const decisionFor = review => review?.decision || 'pending';
 const displayedValue = (finding, review) => review ? review.value : finding.value;
 const batchKinds = new Set(['text', 'textarea', 'url', 'email', 'enum', 'number', 'boolean', 'date', 'time']);
 const privateFormat = 'tvtt-private-research-workspace';
-const maxFileSize = 8 * 1024 * 1024;
 
 function valueSummary(field, value, finding) {
   if (value == null) return finding ? outcomes[finding.status] : '—';
@@ -52,8 +52,9 @@ function download(name, data) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-async function readFile(file) {
-  if (!file || file.size > maxFileSize) throw new Error('Choose a JSON file smaller than 8 MiB.');
+async function readFile(file, privateFile) {
+  const limit = privateFile ? 32 : 8;
+  if (!file || file.size > limit * 1024 * 1024) throw new Error(`Choose a JSON file smaller than ${limit} MiB.`);
   try {
     return JSON.parse((await file.text()).replace(/^\uFEFF/, ''));
   } catch {
@@ -62,7 +63,7 @@ async function readFile(file) {
 }
 
 function restore(snapshot, project) {
-  const { packet, targets, matches, results, reviews } = snapshot || {};
+  const { packet, targets, matches, reviews } = snapshot || {};
   if (snapshot?.project !== project || packet?.format !== 'tvtt-research-packet' || packet.version !== 1
     || !researchTypes.includes(packet.record_type) || !/^[\da-f-]{36}$/i.test(packet.assignment_id)
     || !Array.isArray(packet.records) || !packet.records.length || packet.records.length > 50 || !Array.isArray(targets)
@@ -74,7 +75,7 @@ function restore(snapshot, project) {
     || !Array.isArray(row.requested_fields) || row.requested_fields.some(key => !fields.has(key)))) {
     throw new Error('The private workbench file has invalid targets or fields.');
   }
-  if (results) parseResults(snapshot, { ...results, format: 'tvtt-research-results', version: 1, assignment_id: packet.assignment_id });
+  validateResearchHistory(snapshot);
   return snapshot;
 }
 
@@ -105,6 +106,7 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
       <summary><strong>Shared assignments</strong></summary>
       <div><p data-shared-status class="count"></p><div class="actions">
         <button type="button" data-action="refresh-shared">Refresh queue</button>
+        <label class="checkbox"><input type="checkbox" data-show-archived> Archived only</label>
         <select data-shared aria-label="Shared assignments" hidden></select>
         <button type="button" data-action="open-shared" hidden>Open shared assignment</button>
       </div></div>
@@ -159,16 +161,18 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
   }
 
   function activeView() {
-    part('[data-setup]').open = !assignment?.results;
-    part('[data-file="results"]').disabled = !assignment || Boolean(assignment.results);
+    const archived = Boolean(researchArchivedAt(assignment));
+    const hasResults = Boolean(activeResearch(assignment).results);
+    part('[data-setup]').open = !hasResults && !archived;
+    part('[data-file="results"]').disabled = !assignment || archived;
     const packet = part('[data-packet]');
     packet.innerHTML = assignment ? `
       <p><strong>${escape(recordTypes[assignment.packet.record_type].label)}</strong> · ${assignment.targets.length} records
-        · ${assignment.results ? 'Private review' : 'Awaiting results'}</p>
+        · ${archived ? 'Archived' : hasResults ? 'Private review' : 'Awaiting results'}</p>
       <details class="draft-section"><summary>Preview outbound JSON</summary><div><pre>${escape(json(assignment.packet))}</pre></div></details>
       <div class="actions">
         <button type="button" class="primary" data-action="packet">Download research packet</button>
-        ${assignment.results ? '' : saveButtons()}
+        ${hasResults || archived ? '' : `${saveButtons()}<button type="button" data-action="archive">Archive assignment</button>`}
       </div>
       <p class="count">Send ChatGPT the research packet. Keep the private workbench file for reopening this assignment in Control Room.</p>` : '';
     renderReview();
@@ -181,8 +185,9 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
 
   function currentReview() {
     const target = assignment.targets[selected];
-    const { fields } = assignment.results.records[selected];
-    const reviews = assignment.reviews[target.key] || {};
+    const active = activeResearch(assignment);
+    const { fields } = active.results.records[selected];
+    const reviews = active.reviews[target.key] || {};
     const rows = researchFields(assignment.packet.record_type).filter(field => Object.hasOwn(fields, field.key))
       .map(field => ({ field, finding: fields[field.key], review: reviews[field.key], target }));
     return { target, rows };
@@ -194,11 +199,31 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
 
   function renderReview() {
     const panel = part('[data-review]');
-    panel.hidden = !assignment?.results;
+    const archived = Boolean(researchArchivedAt(assignment));
+    panel.hidden = !activeResearch(assignment).results && !archived;
     panel.replaceChildren();
     if (panel.hidden) return;
+    const historySize = researchHistory(assignment).length;
+    const history = historySize ? `<button type="button" data-action="history">Download private review history</button>` : '';
+    if (archived) {
+      panel.innerHTML = `<h2 tabindex="-1" data-review-heading>Archived research</h2>
+        <p>Reopen this assignment to review its findings or upload an update.</p>
+        <div class="actions">
+          <button type="button" class="primary" data-action="reopen">Reopen assignment</button>
+          <button type="button" data-action="new-assignment">Start another assignment</button>
+          ${history}
+          ${saveButtons()}
+        </div>`;
+      return;
+    }
     const { target, rows } = currentReview();
     panel.innerHTML = `<h2 tabindex="-1" data-review-heading>Review findings</h2>
+      <div class="actions research-review-intake">
+        <button type="button" data-action="upload-update">Upload updated JSON</button>
+        <button type="button" data-action="new-assignment">Start another assignment</button>
+        <button type="button" data-action="archive">Archive review</button>
+      </div>
+      <p class="count">Use an updated file for this packet, or start another assignment for different records or fields.</p>
       <div class="research-review-toolbar">
         <label>Record ${selected + 1} of ${assignment.targets.length} <select data-review-record>${options(assignment.targets.map((row, index) =>
           [index, `${row.name} ${row.id ? '' : '(new candidate)'}`.trim()]), selected)}</select></label>
@@ -221,6 +246,7 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
         <button type="button" class="primary" data-action="handoff" hidden>Open approved values in editor</button>
         ${target.id ? '<button type="button" data-action="inspect">Open current Core record</button>' : ''}
         <button type="button" data-action="references" hidden>Download approved references</button>
+        ${historySize > 1 ? history : ''}
         ${saveButtons()}
         ${selected + 1 < assignment.targets.length ? '<button type="button" data-review-step="1">Continue to next record</button>' : ''}
       </div>
@@ -353,7 +379,8 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
   }
 
   function storeReview(row, review) {
-    (assignment.reviews[row.target.key] ||= {})[row.field.key] = review;
+    const { reviews } = activeResearch(assignment);
+    (reviews[row.target.key] ||= {})[row.field.key] = review;
     row.review = review;
     dirty = true;
   }
@@ -427,14 +454,16 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
     const request = new AbortController();
     queueRequest = request;
     try {
-      const rows = await listSharedResearch(context.client, request.signal);
+      const archived = part('[data-show-archived]').checked;
+      const rows = await listSharedResearch(context.client, request.signal, { archived });
       if (request.signal.aborted) return;
       const picker = part('[data-shared]');
       picker.innerHTML = options((rows || []).map(row => [row.assignment_id,
-        `${recordTypes[row.record_type].label} · ${row.stage} · ${row.saved_at.slice(0, 10)} · ${row.assignment_id.slice(0, 8)}`]), picker.value);
+        [row.record_name, recordTypes[row.record_type].label, archived ? 'Archived' : row.stage,
+          row.saved_at.slice(0, 10), row.assignment_id.slice(0, 8)].filter(Boolean).join(' · ')]), picker.value);
       picker.hidden = part('[data-action="open-shared"]').hidden = !rows?.length;
       part('[data-shared-status]').textContent = rows
-        ? rows.length ? 'Showing up to 50 recently saved assignments.' : 'No shared assignments yet.'
+        ? rows.length ? 'Showing up to 50 recently saved assignments.' : archived ? 'No archived assignments.' : 'No active shared assignments.'
         : 'Shared storage is awaiting database setup. Use private workbench files to resume or hand off work.';
       if (sharedAvailable !== Boolean(rows)) {
         sharedAvailable = Boolean(rows);
@@ -479,6 +508,7 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
   }, true);
   root.addEventListener('change', event => {
     const control = event.target;
+    if (control.matches('[data-show-archived]')) return void refreshShared();
     if (control.matches('[data-approve]')) return quickDecision(control, control.checked ? 'approved' : 'pending');
     if (control.matches('[data-pending-only]')) {
       pendingOnly = control.checked;
@@ -507,21 +537,26 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
     if (!control.dataset.file) return;
     const file = control.files[0];
     control.value = '';
-    if (!file || (control.dataset.file === 'workspace' && !canReplace())) return;
+    const privateFile = control.dataset.file === 'workspace';
+    if (!file || (privateFile && !canReplace())) return;
     void run(async (signal, context) => {
-      const data = await readFile(file);
+      const data = await readFile(file, privateFile);
       if (signal.aborted) return;
-      if (control.dataset.file === 'workspace') {
+      if (privateFile) {
         if (data.format !== privateFormat || data.version !== 1) throw new Error('Choose a private workbench file.');
         setAssignment(restore(data.snapshot, context.project), data.revision || 0);
         say('Private assignment opened.');
         part('[data-review-heading]')?.focus();
       } else {
-        if (!assignment || assignment.results) throw new Error('Open an assignment that is awaiting results.');
-        assignment.results = parseResults(assignment, data);
-        dirty = true;
-        activeView();
-        say('Results imported for private review.');
+        if (!assignment || researchArchivedAt(assignment)) throw new Error('Open an active assignment before importing results.');
+        const imported = importResearchResults(assignment, data);
+        if (imported.assignment === assignment) return say('This file matches the current results. Your review is unchanged.');
+        if (editing.size && !confirm('Import the updated JSON and discard unsaved field edits?')) return;
+        setAssignment(imported.assignment, revision, true);
+        const changed = imported.changedFields;
+        say(changed == null ? 'Results imported for private review.'
+          : changed ? `Updated results imported. ${changed} ${changed === 1 ? 'field needs' : 'fields need'} review. Unchanged decisions were kept.`
+            : 'Updated results imported. Your field decisions were kept.');
         part('[data-review-heading]').focus();
       }
     });
@@ -571,6 +606,11 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
     const action = event.target.closest('[data-action]')?.dataset.action;
     if (!action || busy) return;
     if (action === 'refresh-shared') return void refreshShared();
+    if (action === 'new-assignment') {
+      part('[data-setup]').open = true;
+      config.elements.type.focus();
+      return;
+    }
     if (action === 'open-shared' && canReplace()) {
       const id = part('[data-shared]').value;
       return void run(async (signal, context) => {
@@ -582,6 +622,29 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
       });
     }
     if (!assignment) return;
+    if (action === 'upload-update') return part('[data-file="results"]').click();
+    if (action === 'archive' || action === 'reopen') {
+      if (editing.size) return say('Save each edited field before archiving the review.', true);
+      const archive = action === 'archive';
+      return void run(async (signal, context) => {
+        const next = setResearchArchived(assignment, archive);
+        const shared = revision > 0;
+        const panel = part('[data-review]');
+        panel.inert = true;
+        try {
+          if (shared) await saveSharedResearch(context.client, next, revision, signal);
+          if (signal.aborted) return;
+          setAssignment(next, shared ? revision + 1 : 0, !shared);
+          if (shared) void refreshShared();
+        } finally {
+          panel.inert = false;
+        }
+        say(!archive ? 'Assignment reopened.' : shared
+          ? 'Assignment archived. Find it under Shared assignments by checking Archived only.'
+          : 'Assignment archived in this workbench. Save it to keep its history.');
+        (part('[data-review-heading]') || part('[data-file="results"]')).focus();
+      });
+    }
     if (action === 'approve-new') {
       const eligible = currentReview().rows.filter(eligibleForBatch);
       try {
@@ -601,11 +664,14 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
     }
     const prefix = `tvtt-${assignment.packet.record_type}-${assignment.packet.assignment_id.slice(0, 8)}`;
     if (action === 'packet') return download(`${prefix}-packet.json`, assignment.packet);
+    if (action === 'history') return download(`${prefix}-PRIVATE-history.json`, {
+      assignment_id: assignment.packet.assignment_id, versions: researchHistory(assignment),
+    });
     if (editing.size) return say('Save each edited field review before continuing.', true);
     if (action === 'backup') {
       download(`${prefix}-PRIVATE.json`, { format: privateFormat, version: 1, revision, snapshot: assignment });
       dirty = false;
-      if (assignment.results) updateReviewControls();
+      if (activeResearch(assignment).results && !researchArchivedAt(assignment)) updateReviewControls();
       return say('Private workbench file downloaded.');
     }
     if (action === 'references') return download(`${prefix}-approved-references.json`, approvedPublicSources(assignment));
@@ -615,7 +681,7 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
       if (signal.aborted) return;
       revision++;
       dirty = false;
-      if (assignment.results) updateReviewControls();
+      if (activeResearch(assignment).results && !researchArchivedAt(assignment)) updateReviewControls();
       say('Private assignment saved to the shared queue.');
       void refreshShared();
     });
@@ -635,6 +701,7 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
     fieldPicker();
     listHint();
     part('[data-shared]').replaceChildren();
+    part('[data-show-archived]').checked = false;
     part('[data-shared]').hidden = part('[data-action="open-shared"]').hidden = true;
     part('[data-shared-status]').textContent = '';
     setAssignment(undefined);

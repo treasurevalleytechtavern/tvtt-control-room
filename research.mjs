@@ -297,9 +297,14 @@ function parseFinding(finding, field, candidates) {
 export function parseResults(assignment, input) {
   const { packet } = assignment;
   const provider = str(input?.provider, 100);
-  if (input?.format !== 'tvtt-research-results' || input.version !== packet.version
-    || input.assignment_id !== packet.assignment_id || !provider || !list(input.records) || input.records.length !== packet.records.length) {
-    throw new Error('This results file must match the active packet ID, version, and record count.');
+  if (input?.format !== 'tvtt-research-results' || input.version !== packet.version || !provider || !list(input.records)) {
+    throw new Error('Choose a TVTT research results JSON file with the expected format and version.');
+  }
+  if (input.assignment_id !== packet.assignment_id) {
+    throw new Error('This file belongs to a different research packet. Open that assignment, then import the file.');
+  }
+  if (input.records.length !== packet.records.length) {
+    throw new Error('The results file must include every record from this packet.');
   }
   const fields = new Map(researchFields(packet.record_type).map(field => [field.key, field]));
   const records = packet.records.map(record => {
@@ -319,8 +324,73 @@ export function parseResults(assignment, input) {
   return { provider, records };
 }
 
+export function activeResearch(assignment) {
+  return assignment?.reviews?._workbench?.imports?.at(-1)
+    || { results: assignment?.results, reviews: assignment?.reviews };
+}
+
+export function researchHistory(assignment) {
+  if (!assignment.results) return [];
+  const { _workbench, ...reviews } = assignment.reviews;
+  return [{ results: assignment.results, reviews, importedAt: _workbench?.importedAt || null }, ...(_workbench?.imports || [])];
+}
+
+export const researchArchivedAt = assignment => assignment?.reviews?._workbench?.archivedAt || null;
+
+function withResearchState(assignment, changes) {
+  // The existing shared RPC permits review-state changes while protecting the packet and first import.
+  return { ...assignment, reviews: { ...assignment.reviews, _workbench: { ...assignment.reviews._workbench, ...changes } } };
+}
+
+export function setResearchArchived(assignment, archived) {
+  return withResearchState(assignment, { archivedAt: archived ? new Date().toISOString() : null });
+}
+
+function storedEnvelope(assignment, results) {
+  return { ...results, format: 'tvtt-research-results', version: assignment.packet.version, assignment_id: assignment.packet.assignment_id };
+}
+
+export function validateResearchHistory(assignment) {
+  if (!object(assignment.reviews)) throw new Error('This private workbench file contains invalid review decisions.');
+  const state = assignment.reviews._workbench;
+  if (state != null && (!object(state) || (state.imports != null && !Array.isArray(state.imports))
+    || (state.archivedAt != null && !str(state.archivedAt, 50)) || (!assignment.results && state.imports?.length))) {
+    throw new Error('This private workbench file contains invalid review history.');
+  }
+  for (const version of researchHistory(assignment)) {
+    if (!object(version?.reviews)) throw new Error('This private workbench file contains invalid review decisions.');
+    parseResults(assignment, storedEnvelope(assignment, version.results));
+  }
+}
+
+export function importResearchResults(assignment, input) {
+  const results = parseResults(assignment, input);
+  const importedAt = new Date().toISOString();
+  const previous = activeResearch(assignment);
+  if (!previous.results) {
+    return { assignment: withResearchState({ ...assignment, results }, { importedAt }), changedFields: null };
+  }
+  const normalized = parseResults(assignment, storedEnvelope(assignment, previous.results));
+  if (JSON.stringify(normalized) === JSON.stringify(results)) return { assignment, changedFields: 0 };
+
+  const reviews = {};
+  let changedFields = 0;
+  for (const [index, row] of results.records.entries()) {
+    for (const [field, finding] of Object.entries(row.fields)) {
+      if (JSON.stringify(finding) !== JSON.stringify(normalized.records[index].fields[field])) {
+        changedFields++;
+      } else if (previous.reviews[row.key]?.[field]) {
+        (reviews[row.key] ||= {})[field] = previous.reviews[row.key][field];
+      }
+    }
+  }
+  return { assignment: withResearchState(assignment, {
+    imports: [...(assignment.reviews._workbench?.imports || []), { importedAt, results, reviews }],
+  }), changedFields };
+}
+
 export function reviewFinding(assignment, recordKey, field, { decision, raw, note, publicSources, resolvedMatches }) {
-  const original = assignment.results.records.find(row => row.key === recordKey).fields[field.key];
+  const original = activeResearch(assignment).results.records.find(row => row.key === recordKey).fields[field.key];
   const value = raw === undefined ? original.value : parseValue(field, raw, assignment.packet.candidates);
   if (!['pending', 'approved', 'rejected'].includes(decision)) throw new Error('Choose a valid review decision.');
   if (decision === 'approved' && (original.status !== 'found' && value !== null || JSON.stringify(value) !== JSON.stringify(original.value)) && !note.trim()) {
@@ -336,8 +406,9 @@ export function approvedResearch(assignment, key) {
   const type = assignment.packet.record_type;
   const values = {};
   const relationships = {};
+  const { reviews } = activeResearch(assignment);
   for (const field of researchFields(type)) {
-    const review = assignment.reviews[key]?.[field.key];
+    const review = reviews[key]?.[field.key];
     if (review?.decision !== 'approved' || review.value == null) continue;
     if (field.kind === 'media') continue;
     if (field.kind === 'urls') relationships[field.key] = review.value;
@@ -356,9 +427,10 @@ export function approvedResearch(assignment, key) {
 }
 
 export function approvedPublicSources(assignment) {
-  return assignment.targets.flatMap(target => Object.entries(assignment.reviews[target.key] || {}).flatMap(([field, review]) => {
+  const { results, reviews } = activeResearch(assignment);
+  return assignment.targets.flatMap(target => Object.entries(reviews[target.key] || {}).flatMap(([field, review]) => {
     if (review.decision !== 'approved' || !target.id || !target.wasPublic) return [];
-    const finding = assignment.results.records.find(row => row.key === target.key).fields[field];
+    const finding = results.records.find(row => row.key === target.key).fields[field];
     return review.publicSources.map(index => {
       const { url, title, accessed_on } = finding.sources[index];
       return { record_type: assignment.packet.record_type, record_id: target.id, field, url, title, accessed_on };

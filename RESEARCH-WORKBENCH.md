@@ -11,6 +11,12 @@ Open **Research Workbench** in the platform administrator sidebar. The configura
 5. Save the workbench again to preserve the original results and the decisions. Open approved values in the existing editor, check the prefilled changes, and use its normal save and publication controls. For live records, saving canonical fields can make the changes public through existing views. A changed record must be reviewed against the latest Core values before applying the proposal. Artist genre links, unresolved matches, and media go through existing relationship and media controls. Research ticket URLs start private.
 6. To prepare public references, approve individual URLs under an approved finding and download **Approved references**. The export is limited to existing records visible in a public view when the assignment was created. It includes the Core record ID, field, source title, URL and access date. A future site integration should recheck current visibility at publication time.
 
+## Update or archive a review
+
+- Use **Upload updated JSON** on the review screen for a new results file from the same packet. Findings that changed go back to pending. Decisions for identical findings carry forward, and **Download private review history** includes the previous imports and decisions.
+- Use **Start another assignment** when the record list or requested fields change. Open that assignment before uploading its results.
+- Use **Archive review** to close an assignment and retain its history. Reopen a saved review under **Shared assignments** with **Archived only** checked. Unsaved assignments can be preserved with **Download private workbench file**.
+
 ## Staged database changes
 
 The workbench can run with private files immediately. The [shared queue SQL proposal](supabase/proposals/005_research_workbench.sql) adds an administrator-only append-only revision store, a latest-revision view, and a transactional save RPC. Apply it in staging first. Validate denial for anonymous and client users, shared visibility across administrators, retry handling, stale revisions, and immutable imported evidence. The proposal does not change canonical records or publication policies.

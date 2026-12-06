@@ -54,9 +54,12 @@ export async function loadResearchRecords(client, type, scope, signal) {
   return { rows, published: Object.fromEntries(publicPairs) };
 }
 
-export async function listSharedResearch(client, signal) {
-  const { data, error } = await client.from('control_room_research_latest')
-    .select('assignment_id,revision,record_type,stage,saved_at').order('saved_at', { ascending: false }).limit(50).abortSignal(signal);
+export async function listSharedResearch(client, signal, { archived = false } = {}) {
+  const archiveField = 'snapshot->reviews->_workbench->>archivedAt';
+  const query = client.from('control_room_research_latest')
+    .select('assignment_id,revision,record_type,stage,saved_at,record_name:snapshot->targets->0->>name');
+  const filtered = archived ? query.not(archiveField, 'is', null) : query.is(archiveField, null);
+  const { data, error } = await filtered.order('saved_at', { ascending: false }).limit(50).abortSignal(signal);
   if (['42P01', 'PGRST205'].includes(error?.code)) return null;
   if (error) throw new Error('Could not load the shared research queue.');
   return data;
@@ -70,6 +73,9 @@ export async function openSharedResearch(client, id, signal) {
 }
 
 export async function saveSharedResearch(client, assignment, revision, signal) {
+  if (new Blob([JSON.stringify(assignment)]).size > 8 * 1024 * 1024) {
+    throw new Error('This review and its history exceed the shared queue limit. Download a private copy or start a new assignment.');
+  }
   const { error } = await client.rpc('save_control_room_research_revision', {
     target_assignment: assignment.packet.assignment_id, expected_revision: revision, snapshot_data: assignment,
   }).abortSignal(signal);

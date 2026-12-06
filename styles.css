@@ -352,6 +352,7 @@ section.research-panel { padding: .8rem; }
 .research-review-toolbar > label select { max-width: min(26rem, 100%); }
 .research-review-toolbar > .checkbox, .research-decisions label { display: inline-flex; align-items: center; gap: .4rem; }
 .research-review-filters { align-items: center; }
+.research-review-intake { margin: .65rem 0 .4rem; }
 .research-review-labels, .research-finding-row {
   display: grid; grid-template-columns: minmax(7rem, 1fr) minmax(0, 2.2fr) minmax(10.5rem, 1fr);
   align-items: baseline; gap: .6rem 1rem;
