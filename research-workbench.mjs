@@ -3,9 +3,9 @@ import { researchTypes, researchFields, modes, outcomes, createAssignment, impor
   reviewFinding, approvedResearch, approvedPublicSources, cleanResearchUrl, activeResearch, researchHistory,
   researchArchivedAt, setResearchArchived, validateResearchHistory, researchApplications,
   saveResearchApplications, lastResearchApplication, saveGenreReview, currentGenreReviews, recordParentGenreApproval,
-  skipLineupPerformer, unresolvedLineupNames } from './research.mjs';
+  skipLineupPerformer, approvedEventRelationshipIssue } from './research.mjs';
 import { loadResearchRecords, listSharedResearch, openSharedResearch, saveSharedResearch,
-  loadGenreAssignment, saveGenreResearch, saveParentGenre, createResearchLineupArtist } from './research-data.mjs';
+  loadGenreAssignment, saveGenreResearch, saveParentGenre, createResearchEventRecord } from './research-data.mjs';
 import { applyApprovedResearch, researchApplyPlan } from './research-apply.mjs';
 import { genreWorkflows, genreField, genreGapLabel, isGenreWorkflow, mountGenreReview } from './genre-review.mjs';
 
@@ -18,7 +18,7 @@ const json = data => JSON.stringify(data, null, 2);
 const sentenceCase = value => value.charAt(0).toUpperCase() + value.slice(1);
 const decisionFor = review => review?.decision || 'pending';
 const artistKinds = recordTypes.artists.fields.find(field => field.key === 'artist_type').choices;
-const artistOption = row => [row.id, [row.name, row.city, row.region].filter(Boolean).join(' · ')];
+const relatedOption = row => [row.id, [row.name, row.city, row.region, row.address_line_1].filter(Boolean).join(' · ')];
 const displayedValue = (finding, review) => review ? review.value : finding.value;
 const batchKinds = new Set(['text', 'textarea', 'url', 'email', 'enum', 'number', 'boolean', 'date', 'time']);
 const privateFormat = 'tvtt-private-research-workspace';
@@ -146,7 +146,7 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
   const config = part('[data-research-config]');
   const applyDialog = part('[data-apply-confirm]');
   let assignment;
-  const lineupArtists = new Map();
+  const eventRelated = { event_artists: new Map(), venue_id: new Map() };
   let batchReport = [];
   let revision = 0;
   let sharedAvailable = false;
@@ -438,11 +438,11 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
     const directory = field.ref && getContext()?.directory?.[field.ref];
     const previousSummary = field.ref ? (Array.isArray(previous) ? previous : [previous])
       .map(id => directory?.find(row => row.id === id)?.name || 'Linked record').join(' · ') : valueSummary(field, previous);
-    const lineup = field.key === 'event_artists' && Array.isArray(value);
-    const proposal = lineup ? value.map((match, index) => {
+    const catalog = eventRelated[field.key];
+    const proposal = catalog && Array.isArray(value) ? value.map((match, index) => {
       const id = matchId(match, review, index, assignment.matches);
       if (id === skipLineupPerformer) return `${match.name} (skipped)`;
-      if (id) return lineupArtists.get(id)?.name || directory?.find(row => row.id === id)?.name || match.name;
+      if (id) return catalog.get(id)?.name || directory?.find(row => row.id === id)?.name || match.name;
       return `${match.name} (needs a match)`;
     }).join(' · ') : valueSummary(field, value, finding);
     return `<article data-finding="${field.key}" data-decision="${decision}" class="research-finding" ${pendingOnly && decision !== 'pending' ? 'hidden' : ''}>
@@ -460,7 +460,7 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
         </div>
       </div>
       <details data-finding-details class="research-finding-details">
-        <summary aria-label="Details for ${escape(title)}">${lineup ? 'Review lineup' : 'Details'}${sourceCount ? ` · ${sourceCount} ${sourceCount === 1 ? 'source' : 'sources'}` : ''}</summary>
+        <summary aria-label="Details for ${escape(title)}">${field.key === 'venue_id' ? 'Review venue' : field.key === 'event_artists' && Array.isArray(value) ? 'Review lineup' : 'Details'}${sourceCount ? ` · ${sourceCount} ${sourceCount === 1 ? 'source' : 'sources'}` : ''}</summary>
       </details>
     </article>`;
   }
@@ -471,42 +471,47 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
     const typedJson = !['url', 'text', 'textarea', 'date', 'time', 'email', 'enum'].includes(field.kind);
     const directory = getContext()?.directory?.[field.ref] || [];
     const lineup = field.key === 'event_artists';
-    const artistChoices = lineup ? [...new Map([...directory, ...lineupArtists.values()].map(row => [row.id, row])).values()]
+    const venue = field.key === 'venue_id';
+    const related = lineup || venue;
+    const entity = venue ? 'venue' : 'artist';
+    const availableRecords = related ? [...new Map([...directory, ...eventRelated[field.key].values()].map(row => [row.id, row])).values()]
       .sort((a, b) => a.name.localeCompare(b.name)) : [];
     const editor = valueEditor(field, value);
-    const matchInputs = field.kind === 'matches' && Array.isArray(value) ? value.map((match, index) => {
+    const matches = field.kind === 'matches' && Array.isArray(value) ? value : venue ? [{ name: '' }] : [];
+    const matchInputs = matches.map((match, index) => {
       const proposed = assignment.matches[match.candidate_key];
       const suggestedId = matchId(match, review, index, assignment.matches);
-      const choices = directory.filter(row => row.id === suggestedId || row.name.toLowerCase() === match.name.toLowerCase());
-      if (proposed && !choices.some(row => row.id === proposed.id)) choices.push(proposed);
-      if (lineup) {
-        const available = [...artistChoices];
+      if (related) {
+        const available = [...availableRecords];
         if (proposed && !available.some(row => row.id === proposed.id)) available.push(proposed);
-        return `<fieldset class="record-fieldset full-field" data-lineup-match>
-          <legend>${escape(match.name)}</legend>
+        return `<fieldset class="record-fieldset full-field" data-related-record="${field.key}">
+          <legend>${escape(match.name || 'Event venue')}</legend>
           ${match.notes ? `<p class="count">${escape(match.notes)}</p>` : ''}
           <div class="event-fields">
-            <label>Core artist for ${escape(match.name)} <select name="match-${index}" data-lineup-select>
-              ${options([['', 'Choose an artist'], [skipLineupPerformer, 'Skip this performer'], ...available.map(artistOption)], suggestedId)}
+            <label>${venue ? 'Core venue' : `Core artist for ${escape(match.name)}`} <select name="match-${index}" data-related-select>
+              ${options([['', venue ? 'Choose a venue' : 'Choose an artist'], ...(lineup ? [[skipLineupPerformer, 'Skip this performer']] : []), ...available.map(relatedOption)], suggestedId)}
             </select></label>
-            <button type="button" data-lineup-add aria-expanded="false">Add artist to Core</button>
+            <button type="button" data-related-add aria-expanded="false">Add ${entity} to Core</button>
           </div>
-          <div data-lineup-create hidden>
+          <div data-related-create hidden>
             <div class="event-fields">
-              <label>Artist name <input data-lineup-name maxlength="250" value="${escape(match.name)}"></label>
-              <label>Artist type <select data-lineup-type>${options(artistKinds.map(kind => [kind, sentenceCase(kind.replaceAll('_', ' '))]), 'unknown')}</select></label>
-              <label>City <input data-lineup-city></label>
-              <label>Region <input data-lineup-region></label>
+              <label>${sentenceCase(entity)} name <input data-related-name maxlength="250" value="${escape(match.name)}"></label>
+              ${venue ? '<label>Street address <input data-related-address></label>'
+                : `<label>Artist type <select data-related-type>${options(artistKinds.map(kind => [kind, sentenceCase(kind.replaceAll('_', ' '))]), 'unknown')}</select></label>`}
+              <label>City <input data-related-city></label>
+              <label>Region <input data-related-region></label>
             </div>
-            <button type="button" data-lineup-save>Save artist</button>
+            <button type="button" data-related-save>Save ${entity}</button>
           </div>
-          <p class="save-status" data-lineup-status role="status"></p>
+          <p class="save-status" data-related-status role="status"></p>
         </fieldset>`;
       }
+      const choices = directory.filter(row => row.id === suggestedId || row.name.toLowerCase() === match.name.toLowerCase());
+      if (proposed && !choices.some(row => row.id === proposed.id)) choices.push(proposed);
       return `<label>${escape(match.name)} <select name="match-${index}">
-        ${options([['', 'Leave for manual resolution'], ...choices.map(row =>
-          [row.id, [row.name, row.city, row.region].filter(Boolean).join(' · ')])], suggestedId)}</select></label>`;
-    }).join('') : '';
+        ${options([['', 'Leave for manual resolution'], ...choices.map(relatedOption)], suggestedId)}</select></label>`;
+    }).join('');
+    const collapsibleValue = venue || lineup && Array.isArray(value);
     const sources = finding.sources.map((source, index) => `
       <li><a href="${escape(cleanResearchUrl(source.url))}" target="_blank" rel="noopener noreferrer">${escape(source.title)}</a>
         <span class="count"> · ${escape(source.accessed_on)}</span><p>${escape(source.evidence)}</p>
@@ -520,20 +525,21 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
         ${sources ? `<ul class="research-sources">${sources}</ul>` : ''}
         <form data-finding-form="${field.key}" data-json="${typedJson}">
           <div class="event-fields">
-            ${lineup && Array.isArray(value) ? '' : `<label class="full-field">Proposed value${['matches', 'media', 'urls'].includes(field.kind) ? ' (JSON)' : ''}${editor}</label>`}
+            ${collapsibleValue ? '' : `<label class="full-field">Proposed value${['matches', 'media', 'urls'].includes(field.kind) ? ' (JSON)' : ''}${editor}</label>`}
             ${matchInputs}
-            ${lineup && Array.isArray(value) ? `<details class="full-field"><summary>Edit imported performer list</summary>
-              <label>Proposed performers (JSON)${editor}</label>
-              <p class="count">Save edits to this list before choosing Core artists.</p>
+            ${collapsibleValue ? `<details class="full-field"><summary>${venue ? 'Edit imported venue' : 'Edit imported performer list'}</summary>
+              <label>Proposed ${venue ? 'venue' : 'performers'} (JSON)${editor}</label>
+              <p class="count">Save edits here before choosing ${venue ? 'a Core venue' : 'Core artists'}.</p>
             </details>` : ''}
             <label>Review note <textarea rows="2" maxlength="8000" name="note">${escape(review?.note)}</textarea></label>
           </div>
           ${lineup ? '<p class="count">Choose an existing artist, save a new unlisted artist, or explicitly skip an entry. Apply approved changes to save the lineup with the event.</p>'
+            : venue ? '<p class="count">Choose an existing venue or save a new unlisted venue. Apply approved changes to save the venue with the show.</p>'
             : field.kind === 'matches' ? '<p class="count">Check the Core match for each proposed relationship. Save any edits to the proposed JSON before selecting a match.</p>' : ''}
           ${field.kind === 'media' ? '<p class="count">Media stays in evidence review. Use the existing media workflow to release files with documented permission.</p>' : ''}
           <div class="actions"><button type="submit" value="save">Save changes</button>
             <button type="submit" value="approved">Save and approve</button></div>
-          <p class="save-status" role="status"></p>
+          <p class="save-status" data-finding-status role="status"></p>
         </form></div>`;
   }
 
@@ -632,7 +638,7 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
       updateReviewControls();
       say('');
     } catch (error) {
-      if (row.field.key === 'event_artists') control.closest('[data-finding]').querySelector('details').open = true;
+      if (eventRelated[row.field.key]) control.closest('[data-finding]').querySelector('details').open = true;
       say(error.message, true);
     }
   }
@@ -748,6 +754,7 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
   });
 
   root.addEventListener('input', event => {
+    if (event.target.closest('[data-related-create]')) return;
     const finding = event.target.closest('[data-finding]');
     if (finding && event.target.closest('.research-finding-body') && !editing.has(finding.dataset.finding)) {
       editing.add(finding.dataset.finding);
@@ -817,9 +824,9 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
   });
 
   root.addEventListener('keydown', event => {
-    if (event.key !== 'Enter' || event.isComposing || !event.target.matches('[data-lineup-create] input')) return;
+    if (event.key !== 'Enter' || event.isComposing || !event.target.matches('[data-related-create] input')) return;
     event.preventDefault();
-    event.target.closest('[data-lineup-create]').querySelector('[data-lineup-save]').click();
+    event.target.closest('[data-related-create]').querySelector('[data-related-save]').click();
   });
 
   root.addEventListener('submit', event => {
@@ -829,16 +836,21 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
     if (busy) return;
     const row = findRow(form.dataset.findingForm);
     const { field, finding, target, review: previous } = row;
-    const feedback = form.querySelector('[role=status]');
+    const feedback = form.querySelector('[data-finding-status]');
     try {
       const details = form.closest('[data-finding]');
       const publicSources = [...details.querySelectorAll('[name=public-source]:checked')].map(input => Number(input.value));
       const priorValue = displayedValue(finding, previous);
       const raw = form.elements.value.value.trim();
       if (!raw && priorValue != null) throw new Error('Enter a corrected value or reject the finding.');
-      const parsed = raw ? form.dataset.json === 'true' ? JSON.parse(raw) : raw : undefined;
+      const venuePicker = field.key === 'venue_id' && form.elements.namedItem('match-0');
+      const manualVenue = !raw && venuePicker?.value;
+      const venueName = manualVenue && (eventRelated.venue_id.get(manualVenue)?.name
+        || getContext()?.directory?.venues?.find(venue => venue.id === manualVenue)?.name);
+      const parsed = venueName ? [{ status: 'new_candidate', name: venueName }]
+        : raw ? form.dataset.json === 'true' ? JSON.parse(raw) : raw : undefined;
       const sameValue = json(parsed ?? null) === json(priorValue);
-      const sameMatches = field.kind === 'matches' && Array.isArray(parsed) && sameValue;
+      const sameMatches = field.kind === 'matches' && Array.isArray(parsed) && (sameValue || venueName);
       const resolvedMatches = sameMatches ? parsed.map((_, index) =>
         form.elements.namedItem(`match-${index}`)?.value || null) : undefined;
       const changedMatch = sameMatches && parsed.some((match, index) =>
@@ -846,7 +858,7 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
       const decision = event.submitter?.value === 'approved' ? 'approved'
         : sameValue && !changedMatch ? decisionFor(previous) : 'pending';
       const review = reviewFinding(assignment, target.key, field, { decision,
-        raw: parsed, note: form.elements.note.value, publicSources, resolvedMatches });
+        raw: parsed, note: form.elements.note.value.trim() || (venueName ? 'Venue selected by reviewer.' : ''), publicSources, resolvedMatches });
       storeReview(row, review);
       editing.delete(field.key);
       replaceRow(row, 'summary');
@@ -859,55 +871,62 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
   });
 
   root.addEventListener('click', event => {
-    const addArtist = event.target.closest('[data-lineup-add]');
-    const saveArtist = event.target.closest('[data-lineup-save]');
-    if (addArtist || saveArtist) {
+    const addRelated = event.target.closest('[data-related-add]');
+    const saveRelated = event.target.closest('[data-related-save]');
+    if (addRelated || saveRelated) {
       if (busy) return;
-      const card = (addArtist || saveArtist).closest('[data-lineup-match]');
-      if (addArtist) {
-        const editor = card.querySelector('[data-lineup-create]');
+      const card = (addRelated || saveRelated).closest('[data-related-record]');
+      const key = card.dataset.relatedRecord;
+      const venue = key === 'venue_id';
+      const entity = venue ? 'venue' : 'artist';
+      const editor = card.querySelector('[data-related-create]');
+      if (addRelated) {
         editor.hidden = !editor.hidden;
-        addArtist.setAttribute('aria-expanded', String(!editor.hidden));
-        if (!editor.hidden) card.querySelector('[data-lineup-name]').focus();
+        addRelated.setAttribute('aria-expanded', String(!editor.hidden));
+        if (!editor.hidden) card.querySelector('[data-related-name]').focus();
         return;
       }
-      const status = card.querySelector('[data-lineup-status]');
-      const name = card.querySelector('[data-lineup-name]').value.trim();
+      const status = card.querySelector('[data-related-status]');
+      const name = card.querySelector('[data-related-name]').value.trim();
       if (!name) {
-        status.textContent = 'Enter the performer’s name first.';
+        status.textContent = `Enter the ${venue ? 'venue' : 'performer'} name first.`;
         return;
       }
       return void run(async (signal, context) => {
-        status.textContent = 'Checking the live Core artist catalog…';
-        saveArtist.disabled = true;
+        status.textContent = `Checking the live Core ${entity} catalog…`;
+        saveRelated.disabled = true;
         try {
-          const result = await createResearchLineupArtist(context.client, {
-            name, artist_type: card.querySelector('[data-lineup-type]').value,
-            city: card.querySelector('[data-lineup-city]').value.trim(), region: card.querySelector('[data-lineup-region]').value.trim(),
+          const { record, matches } = await createResearchEventRecord(context.client, venue ? 'venues' : 'artists', {
+            name, artist_type: card.querySelector('[data-related-type]')?.value,
+            address_line_1: card.querySelector('[data-related-address]')?.value.trim(),
+            city: card.querySelector('[data-related-city]').value.trim(), region: card.querySelector('[data-related-region]').value.trim(),
           }, signal);
           if (signal.aborted) return;
-          const artists = result.artist ? [result.artist] : result.matches;
           const field = card.closest('[data-finding]');
-          for (const artist of artists) {
-            lineupArtists.set(artist.id, artist);
-            const [, label] = artistOption(artist);
-            for (const picker of field.querySelectorAll('[data-lineup-select]')) {
-              if (![...picker.options].some(option => option.value === artist.id)) picker.add(new Option(label, artist.id));
+          for (const related of record ? [record] : matches) {
+            eventRelated[key].set(related.id, related);
+            const [, label] = relatedOption(related);
+            for (const picker of field.querySelectorAll('[data-related-select]')) {
+              if (![...picker.options].some(option => option.value === related.id)) picker.add(new Option(label, related.id));
             }
           }
-          const picker = card.querySelector('[data-lineup-select]');
-          if (result.artist) {
-            picker.value = result.artist.id;
-            editing.add('event_artists');
-            card.querySelector('[data-lineup-create]').hidden = true;
-            card.querySelector('[data-lineup-add]').setAttribute('aria-expanded', 'false');
-            status.textContent = `${result.artist.name} saved and selected for this lineup.`;
-          } else status.textContent = `Core already has ${artists.length === 1 ? 'an artist' : 'artists'} with this name. Check the matches in the artist list.`;
+          const picker = card.querySelector('[data-related-select]');
+          if (record) {
+            picker.value = record.id;
+            editing.add(key);
+            updateReviewControls();
+            editor.hidden = true;
+            card.querySelector('[data-related-add]').setAttribute('aria-expanded', 'false');
+            status.textContent = `${record.name} saved and selected for this ${venue ? 'event' : 'lineup'}.`;
+          } else {
+            const noun = matches.length === 1 ? venue ? 'a venue' : 'an artist' : `${entity}s`;
+            status.textContent = `Core already has ${noun} with this name. Check the matches in the ${entity} list.`;
+          }
           picker.focus();
         } catch (error) {
-          if (!signal.aborted) status.textContent = error.message || 'Could not save the artist.';
+          if (!signal.aborted) status.textContent = error.message || `Could not save the ${entity}.`;
         } finally {
-          saveArtist.disabled = false;
+          saveRelated.disabled = false;
         }
       });
     }
@@ -1017,7 +1036,8 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
     });
     if (action === 'handoff') {
       const key = assignment.targets[selected].key;
-      if (unresolvedLineupNames(assignment, key).length) return say('Resolve the approved lineup before opening it in the editor.', true);
+      const issue = assignment.packet.record_type === 'events' && approvedEventRelationshipIssue(assignment, key);
+      if (issue) return say(issue, true);
       return onHandoff(assignment.packet.record_type, { ...approvedResearch(assignment, key), scope: assignment.scope || '' });
     }
   });
@@ -1032,7 +1052,7 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
     controller = new AbortController();
     busy = sharedAvailable = false;
     config.reset();
-    lineupArtists.clear();
+    for (const catalog of Object.values(eventRelated)) catalog.clear();
     fieldPicker();
     listHint();
     part('[data-shared]').replaceChildren();

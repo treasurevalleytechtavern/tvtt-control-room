@@ -80,6 +80,7 @@ export function fieldInstruction(field) {
   if (field.kind === 'url') return `Search independently for ${field.label}, using the platform name, the subject name, and an identity clue. Verify the destination directly and avoid unrelated profiles, fan pages, tracking links, and search result URLs.`;
   if (field.kind === 'textarea') return 'Write original prose from verified facts. Preserve factual specifics and use the field only for its named purpose.';
   if (field.key === 'event_artists') return 'Report every named performer, including acts that are missing from the supplied Core list. Use matched only for a verified identity, uncertain for a possible match, and new_candidate for a named performer with no match. Include identity clues in notes and cite the event billing.';
+  if (field.key === 'venue_id') return 'Verify the physical venue where the event takes place. Match by name and location, checking the event listing and an official venue source. Report the venue even if it is missing from Core. Include its street address, city, and region in notes when verified. Use new_candidate when it has no supplied match, or uncertain when the location or identity needs review.';
   if (field.kind === 'matches') return `Match against the supplied ${field.ref} candidates using name plus identity clues. Use plausible candidate keys for uncertain matches, and describe new candidates for review. Return one entry per entity.`;
   if (field.kind === 'media') return 'Find the original public asset and credit. Separately document explicit usage permission or license, its scope, and supporting URL. Credit alone is insufficient.';
   if (field.kind === 'urls') return 'Find the direct primary ticket page for this exact show and any additional official ticket options. Avoid resale and tracking URLs.';
@@ -498,17 +499,27 @@ export function researchMatchId(assignment, match, resolvedMatches, index, ref) 
   return match.status === 'matched' && candidate?.ref === ref ? candidate.id : '';
 }
 
-export function unresolvedLineupNames(assignment, key) {
-  const review = activeResearch(assignment).reviews?.[key]?.event_artists;
-  if (review?.decision !== 'approved' || !Array.isArray(review.value)) return [];
-  return review.value.filter((match, index) => !researchMatchId(assignment, match, review.resolvedMatches, index, 'artists'))
-    .map(match => match.name);
+export function approvedEventRelationshipIssue(assignment, key) {
+  const reviews = activeResearch(assignment).reviews[key];
+  const venue = reviews?.venue_id;
+  if (venue?.decision === 'approved' && venue.value?.[0]
+    && !researchMatchId(assignment, venue.value[0], venue.resolvedMatches, 0, 'venues')) {
+    return `Choose a Core venue for ${venue.value[0].name} before saving.`;
+  }
+  const lineup = reviews?.event_artists;
+  if (lineup?.decision !== 'approved' || !Array.isArray(lineup.value)) return '';
+  const unresolved = lineup.value.filter((match, index) => !researchMatchId(assignment, match, lineup.resolvedMatches, index, 'artists'));
+  return unresolved.length ? `Resolve the lineup before saving: ${unresolved.map(match => match.name).join(', ')}.` : '';
 }
 
 export function reviewFinding(assignment, recordKey, field, { decision, raw, note, publicSources, resolvedMatches }) {
   const original = activeResearch(assignment).results.records.find(row => row.key === recordKey).fields[field.key];
   const value = raw === undefined ? original.value : parseValue(field, raw, assignment.packet.candidates);
   if (!['pending', 'approved', 'rejected'].includes(decision)) throw new Error('Choose a valid review decision.');
+  if (field.key === 'venue_id' && decision === 'approved'
+    && !(value?.[0] && researchMatchId(assignment, value[0], resolvedMatches, 0, 'venues'))) {
+    throw new Error('Choose or add a Core venue before approving this field.');
+  }
   if (field.key === 'event_artists' && decision === 'approved'
     && value?.some((match, index) => !researchMatchId(assignment, match, resolvedMatches, index, 'artists'))) {
     throw new Error('Match, add, or explicitly skip each performer before approving the lineup.');

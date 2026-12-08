@@ -113,20 +113,22 @@ export async function saveParentGenre(client, { name, description, parent_genre_
   }
 }
 
-export async function createResearchLineupArtist(client, { name, artist_type, city, region }, signal) {
+export async function createResearchEventRecord(client, table, { name, artist_type, city, region, address_line_1 }, signal) {
+  const venue = table === 'venues';
   const slug = eventSlug(name);
-  if (!slug) throw new Error('Enter an artist name that can be used to create a Core record.');
-  const columns = 'id,name,slug,city,region,artist_type';
-  const findMatches = async () => (await readRows(client, 'artists', columns, 'id', signal))
-    .filter(artist => artist.slug === slug || eventSlug(artist.name) === slug);
+  if (!slug) throw new Error(`Enter a ${venue ? 'venue' : 'performer'} name that can be used to create a Core record.`);
+  const columns = `id,name,slug,city,region,${venue ? 'address_line_1' : 'artist_type'}`;
+  const findMatches = async () => (await readRows(client, table, columns, 'id', signal))
+    .filter(row => row.slug === slug || eventSlug(row.name) === slug);
   const matches = await findMatches();
   if (matches.length) return { matches };
   try {
-    const artist = await saveCoreRecord(client, 'artists', {
-      name, slug, artist_type, directory_status: 'unlisted',
+    const record = await saveCoreRecord(client, table, {
+      name, slug, directory_status: 'unlisted',
+      ...(venue ? address_line_1 && { address_line_1 } : { artist_type }),
       ...(city && { city }), ...(region && { region }),
     }, { columns, signal });
-    return { artist };
+    return { record };
   } catch (error) {
     if (error.code !== '23505') throw error;
     const existing = await findMatches();

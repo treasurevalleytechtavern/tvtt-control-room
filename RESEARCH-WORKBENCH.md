@@ -21,6 +21,10 @@ Open **Research Workbench** in the platform administrator sidebar. The configura
 
 Open **Review lineup** on the Performers finding. Choose a Core artist for each entry, or use **Add artist to Core** to save a named performer as an unlisted artist. Saving checks the live catalog for matches and selects a newly created artist for the lineup. Use **Skip this performer** for an entry you cannot identify. Then choose **Save and approve** and apply the approved changes to save the event and its lineup.
 
+## Resolve an event venue
+
+Open **Review venue** on the Venue finding. Search the Core list by venue name, or choose **Add venue to Core** to create an unlisted venue. The imported venue name is prefilled when available. Add the address, city, and region if verified. **Save venue** checks the live catalog for matches and selects a newly created venue for this event. It is also available for the next event. Choose **Save and approve** and apply the approved changes to save the venue with the show.
+
 ## Review artist genres
 
 Choose **Artist genre classification** as the research workflow. The missing mode finds existing Core artists with no primary, no secondary tags, or both. It includes artists with a public identity on Scene or in the public Core registry. An explicit artist list or the unpublished-artist option also supports research on existing records with names you can share. Review **Artist genre gaps in this packet** before downloading it.
