@@ -1,7 +1,7 @@
 import { readEventWorkspaceSnapshot, saveCoreRecord, saveEventWorkspace } from './core.mjs';
 import { eventSlug, newEventDraft, rowKeys, serializeEventDraft, validateEventDraft } from './event-draft.mjs';
 import { youtubePlayer } from './profile-template.mjs';
-import { approvedResearch, cleanResearchUrl, isMissing, researchApplications, researchArchivedAt } from './research.mjs';
+import { approvedResearch, cleanResearchUrl, isMissing, researchApplications, researchArchivedAt, unresolvedLineupNames } from './research.mjs';
 
 const eventLinks = {
   event_artists: ['lineup', 'artist_id'], event_promoters: ['promoters', 'promoter_id'],
@@ -177,6 +177,8 @@ export async function applyApprovedResearch(client, assignment, plan, { signal, 
     let id;
     try {
       const item = approvedResearch(assignment, target.key, { validate: true });
+      const unresolved = type === 'events' ? unresolvedLineupNames(assignment, target.key) : [];
+      if (unresolved.length) throw new Error(`Resolve the lineup before saving: ${unresolved.join(', ')}.`);
       id = target.id || prior?.id || await stableId(assignment.packet.assignment_id, type, target.key);
       const result = type === 'events' ? await applyEvent(client, item, id, prior, assignment.scope, signal)
         : await applyRegistry(client, type, item, id, prior, assignment.scope, signal);

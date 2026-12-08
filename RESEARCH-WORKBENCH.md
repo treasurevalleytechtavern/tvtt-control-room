@@ -17,6 +17,10 @@ Open **Research Workbench** in the platform administrator sidebar. The configura
 - Use **Start another assignment** when the record list or requested fields change. Open that assignment before uploading its results.
 - Use **Archive review** to close an assignment and retain its history. Reopen a saved review under **Shared assignments** with **Archived only** checked. Unsaved assignments can be preserved with **Download private workbench file**.
 
+## Resolve an event lineup
+
+Open **Review lineup** on the Performers finding. Choose a Core artist for each entry, or use **Add artist to Core** to save a named performer as an unlisted artist. Saving checks the live catalog for matches and selects a newly created artist for the lineup. Use **Skip this performer** for an entry you cannot identify. Then choose **Save and approve** and apply the approved changes to save the event and its lineup.
+
 ## Review artist genres
 
 Choose **Artist genre classification** as the research workflow. The missing mode finds existing Core artists with no primary, no secondary tags, or both. It includes artists with a public identity on Scene or in the public Core registry. An explicit artist list or the unpublished-artist option also supports research on existing records with names you can share. Review **Artist genre gaps in this packet** before downloading it.

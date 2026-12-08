@@ -113,6 +113,28 @@ export async function saveParentGenre(client, { name, description, parent_genre_
   }
 }
 
+export async function createResearchLineupArtist(client, { name, artist_type, city, region }, signal) {
+  const slug = eventSlug(name);
+  if (!slug) throw new Error('Enter an artist name that can be used to create a Core record.');
+  const columns = 'id,name,slug,city,region,artist_type';
+  const findMatches = async () => (await readRows(client, 'artists', columns, 'id', signal))
+    .filter(artist => artist.slug === slug || eventSlug(artist.name) === slug);
+  const matches = await findMatches();
+  if (matches.length) return { matches };
+  try {
+    const artist = await saveCoreRecord(client, 'artists', {
+      name, slug, artist_type, directory_status: 'unlisted',
+      ...(city && { city }), ...(region && { region }),
+    }, { columns, signal });
+    return { artist };
+  } catch (error) {
+    if (error.code !== '23505') throw error;
+    const existing = await findMatches();
+    if (!existing.length) throw error;
+    return { matches: existing };
+  }
+}
+
 async function readSceneArtistIdentities(client, signal) {
   const { data, error } = await client.rpc('read_tvtt_artist_directory', {}, { get: true }).abortSignal(signal);
   if (error?.code === 'PGRST202') return [];

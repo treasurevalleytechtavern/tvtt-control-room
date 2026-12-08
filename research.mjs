@@ -79,6 +79,7 @@ export function researchFields(type) {
 export function fieldInstruction(field) {
   if (field.kind === 'url') return `Search independently for ${field.label}, using the platform name, the subject name, and an identity clue. Verify the destination directly and avoid unrelated profiles, fan pages, tracking links, and search result URLs.`;
   if (field.kind === 'textarea') return 'Write original prose from verified facts. Preserve factual specifics and use the field only for its named purpose.';
+  if (field.key === 'event_artists') return 'Report every named performer, including acts that are missing from the supplied Core list. Use matched only for a verified identity, uncertain for a possible match, and new_candidate for a named performer with no match. Include identity clues in notes and cite the event billing.';
   if (field.kind === 'matches') return `Match against the supplied ${field.ref} candidates using name plus identity clues. Use plausible candidate keys for uncertain matches, and describe new candidates for review. Return one entry per entity.`;
   if (field.kind === 'media') return 'Find the original public asset and credit. Separately document explicit usage permission or license, its scope, and supporting URL. Credit alone is insufficient.';
   if (field.kind === 'urls') return 'Find the direct primary ticket page for this exact show and any additional official ticket options. Avoid resale and tracking URLs.';
@@ -489,10 +490,29 @@ export function importResearchResults(assignment, input) {
   }), changedFields };
 }
 
+export const skipLineupPerformer = '__skip_performer__';
+
+export function researchMatchId(assignment, match, resolvedMatches, index, ref) {
+  if (Array.isArray(resolvedMatches)) return resolvedMatches[index] || '';
+  const candidate = assignment.matches[match.candidate_key];
+  return match.status === 'matched' && candidate?.ref === ref ? candidate.id : '';
+}
+
+export function unresolvedLineupNames(assignment, key) {
+  const review = activeResearch(assignment).reviews?.[key]?.event_artists;
+  if (review?.decision !== 'approved' || !Array.isArray(review.value)) return [];
+  return review.value.filter((match, index) => !researchMatchId(assignment, match, review.resolvedMatches, index, 'artists'))
+    .map(match => match.name);
+}
+
 export function reviewFinding(assignment, recordKey, field, { decision, raw, note, publicSources, resolvedMatches }) {
   const original = activeResearch(assignment).results.records.find(row => row.key === recordKey).fields[field.key];
   const value = raw === undefined ? original.value : parseValue(field, raw, assignment.packet.candidates);
   if (!['pending', 'approved', 'rejected'].includes(decision)) throw new Error('Choose a valid review decision.');
+  if (field.key === 'event_artists' && decision === 'approved'
+    && value?.some((match, index) => !researchMatchId(assignment, match, resolvedMatches, index, 'artists'))) {
+    throw new Error('Match, add, or explicitly skip each performer before approving the lineup.');
+  }
   if (decision === 'approved' && (original.status !== 'found' && value !== null || JSON.stringify(value) !== JSON.stringify(original.value)) && !note.trim()) {
     throw new Error('Add a review note explaining the correction.');
   }
@@ -515,11 +535,8 @@ export function approvedResearch(assignment, key, { validate = false } = {}) {
     const value = validate ? parseValue(field, review.value, assignment.packet.candidates) : review.value;
     if (field.kind === 'urls') relationships[field.key] = value;
     else if (field.kind === 'matches') {
-      const ids = [...new Set(value.map((match, index) => {
-        if (Array.isArray(review.resolvedMatches)) return review.resolvedMatches[index];
-        return match.status === 'matched' && assignment.matches[match.candidate_key]?.ref === field.ref
-          ? assignment.matches[match.candidate_key].id : null;
-      }).filter(Boolean))];
+      const ids = [...new Set(value.map((match, index) => researchMatchId(assignment, match, review.resolvedMatches, index, field.ref))
+        .filter(id => id && id !== skipLineupPerformer))];
       if (!ids.length) continue;
       if (['venue_id', 'parent_genre_id'].includes(field.key)) values[field.key] = ids[0];
       else relationships[field.key] = ids;
