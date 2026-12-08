@@ -15,6 +15,7 @@ import { compareArtistNames } from './artist-sort-v1.mjs';
 import { bindTableSort, nextSort, sortHeader, sortTableRows } from './table-sort.mjs';
 import { confirmScenePublication, readScenePublications, sceneDirectoryUrl } from './artist-directory.mjs';
 import { createResearchWorkbench } from './research-workbench.mjs';
+import { buildRecordExport, downloadRecordExport, exportableTables } from './record-export.mjs';
 
 const $ = id => document.getElementById(id);
 const escapes = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -57,6 +58,7 @@ const state = {
   displayNameEdit: null,
   clientEvents: [], clientEventRequest: null, clientEditorWork: null,
   scenePublications: {}, sceneNotice: null,
+  csvList: null, csvJob: null,
 };
 const myAccount = createMyAccount($('my-account'), user => {
   if (state.user?.id !== user?.id) return;
@@ -388,6 +390,8 @@ async function archiveClientEvent(organization, button) {
 
 function clearWorkspace() {
   research.reset();
+  resetCsvExport();
+  state.csvList = null;
   stopMediaThumbnails?.();
   stopMediaThumbnails = undefined;
   pendingMediaChanges.clear();
@@ -1045,14 +1049,16 @@ const taskFields = [
 const taskFieldsFor = scope => [...taskFields, field('Event', row => eventButton(scope.eventById.get(row.event_id)),
   row => scope.eventById.get(row.event_id)?.name)];
 
-function table(title, rows, fields, emptyMessage, sort, priority) {
+function orderedTableRows(rows, fields, sort) {
+  const selected = fields[sort?.column];
+  return selected?.sortValue ? sortTableRows(rows, selected.sortValue, sort.direction, selected.compare) : rows;
+}
+
+function table(title, rows, fields, emptyMessage, sort) {
   if (!rows.length) return `<p class="empty">${escape(emptyMessage)}</p>`;
   const headers = fields.map((col, index) => col.sortValue
     ? sortHeader(escape(col.title), index, sort) : `<th scope="col">${escape(col.title)}</th>`).join('');
-  const selected = fields[sort?.column];
-  const ordered = selected?.sortValue ? sortTableRows(rows, selected.sortValue, sort.direction, selected.compare) : rows;
-  const displayed = priority ? [...ordered].sort((a, b) => priority(a) - priority(b)) : ordered;
-  const data = displayed.slice(0, state.limit).map(row =>
+  const data = rows.slice(0, state.limit).map(row =>
     `<tr>${fields.map(col => `<td>${col.render(row)}</td>`).join('')}</tr>`).join('');
   const shown = Math.min(state.limit, rows.length);
   return `<div class="table-heading"><h2 id="table-title">${escape(title)}</h2><span class="count" role="status">${shown} of ${rows.length}</span></div>
@@ -1153,9 +1159,10 @@ function renderDashboard(scope) {
     field('Announcement', row => text(row.reason), row => row.reason),
     field('Scheduled time', row => text(clock(row.at, row.timezone)), row => Date.parse(row.at)),
   ];
+  const sort = state.tableSort.get(tableSortKey());
   return `<div class="queue-grid" role="group" aria-label="Operational queues">${buttons}</div>
     ${descriptions[state.queue] ? `<p class="count">${descriptions[state.queue]}</p>` : ''}
-    ${table(queueNames[state.queue], queues[state.queue], columns, 'No records in this queue.', state.tableSort.get(tableSortKey()))}`;
+    ${table(queueNames[state.queue], orderedTableRows(queues[state.queue], columns, sort), columns, 'No records in this queue.', sort)}`;
 }
 
 function recordList(scope) {
@@ -1319,8 +1326,50 @@ function renderList(scope) {
     if (owner?.status !== 'active' || owner.organization_type === 'studio') return 2;
     return owner.id === state.scope ? 0 : 1;
   } : undefined;
-  return table(screenInfo[state.screen][0], filtered, [...columns, ...actions],
-    'No records match these filters.', headingSort, clientPriority);
+  const fields = [...columns, ...actions];
+  const ordered = orderedTableRows(filtered, fields, headingSort);
+  const displayed = clientPriority ? [...ordered].sort((a, b) => clientPriority(a) - clientPriority(b)) : ordered;
+  if (state.platformAdmin && exportableTables.has(state.screen)) {
+    state.csvList = { table: state.screen, scope, clientId: state.scope, ids: displayed.map(row => row.id) };
+    $('export-list').disabled = !displayed.length || Boolean(state.csvJob);
+  }
+  return table(screenInfo[state.screen][0], displayed, fields, 'No records match these filters.', headingSort);
+}
+
+function csvStatus(message, error = false) {
+  const status = $('csv-status');
+  status.textContent = message;
+  status.hidden = !message;
+  status.classList.toggle('error', error);
+}
+
+function resetCsvExport() {
+  state.csvJob?.abort();
+  state.csvJob = null;
+  csvStatus('');
+}
+
+async function exportList() {
+  const list = state.csvList;
+  if (!state.platformAdmin || !list?.ids.length || state.csvJob) return;
+  const controller = new AbortController();
+  state.csvJob = controller;
+  const button = $('export-list');
+  button.disabled = true;
+  csvStatus('Preparing CSV…');
+  try {
+    const csv = await buildRecordExport(state.client, list, controller.signal);
+    if (controller.signal.aborted) return;
+    downloadRecordExport(list.table, csv);
+    csvStatus(`CSV download started for ${list.ids.length.toLocaleString()} ${list.ids.length === 1 ? 'record' : 'records'}.`);
+  } catch (error) {
+    if (!controller.signal.aborted) csvStatus(`Could not export CSV. ${error.message}`, true);
+  } finally {
+    if (state.csvJob === controller) {
+      state.csvJob = null;
+      button.disabled = !state.csvList?.ids.length;
+    }
+  }
 }
 
 function render() {
@@ -1350,6 +1399,9 @@ function render() {
     $('back-to-screen').textContent = state.returnEvent ? 'Back to event' : `Back to ${screenInfo[state.returnScreen][0]}`;
   }
   $('controls').hidden = !state.data || state.screen === 'dashboard' || managing || managingAccess || reviewing || researching;
+  if (state.csvList && (state.csvList.table !== state.screen || state.csvList.clientId !== state.scope)) resetCsvExport();
+  state.csvList = null;
+  $('export-list').hidden = !state.platformAdmin || !exportableTables.has(state.screen);
   $('records').hidden = !managing;
   $('results').hidden = managing || managingAccess || reviewing || researching;
   $('access-management').hidden = !managingAccess;
@@ -2351,6 +2403,7 @@ $('refresh').addEventListener('click', () => {
   else void refreshData();
 });
 $('new-screen-record').addEventListener('click', () => openManagement(managedScreens[state.screen]?.[0], undefined, 'new'));
+$('export-list').addEventListener('click', exportList);
 $('back-to-screen').addEventListener('click', () => {
   if (records.canLeave()) returnFromRecords();
 });

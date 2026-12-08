@@ -252,6 +252,15 @@ export async function readWorkspace(client, signal) {
   return Object.fromEntries(tables);
 }
 
+export async function readRecordsByIds(client, table, fields, order, key, ids, signal) {
+  const rows = [];
+  // Limit the length of each PostgREST request URL. Each batch is also paginated.
+  for (let offset = 0; offset < ids.length; offset += 100) {
+    rows.push(...await readTable(client, table, fields, order, signal, [key, ids.slice(offset, offset + 100)]));
+  }
+  return rows;
+}
+
 export function readAccountMemberships(client, userId, signal) {
   return readTable(client, 'organization_memberships', 'organization_id,role,status', 'organization_id',
     signal, ['user_id', userId]);
@@ -378,7 +387,7 @@ async function readTable(client, table, fields, order, signal, filter) {
   const size = 250;
   while (true) {
     let query = client.from(table).select(fields, { count: 'exact' });
-    if (filter) query = query.eq(...filter);
+    if (filter) query = Array.isArray(filter[1]) ? query.in(...filter) : query.eq(...filter);
     for (const column of order.split(',')) query = query.order(column);
     const { data, error, count } = await query.range(rows.length, rows.length + size - 1)
       .abortSignal(signal);

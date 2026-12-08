@@ -208,8 +208,9 @@ td:first-child { min-width: 9rem; }
 #my-account > header { justify-content: space-between; }
 .my-account-body { overflow: auto; padding: 1rem; overflow-wrap: anywhere; }
 .my-account-body > * + * { border-top: 1px solid var(--line); margin-top: 1rem; padding-top: .8rem; }
-.my-account-body form, .my-account-field { display: grid; gap: .4rem; }
+.my-account-body form { display: grid; gap: .4rem; }
 .my-account-body section form { margin-top: .7rem; }
+#my-account-reset-password { margin-top: .4rem; }
 .my-account-body :is(input, button) { min-width: 0; }
 .my-account-body form button { justify-self: start; }
 #my-account-memberships:empty { display: none; }

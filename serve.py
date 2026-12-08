@@ -52,6 +52,7 @@ PUBLIC_FILES = {
     "/profile-template.mjs",
     "/venue-profile-template.mjs",
     "/record-fields.mjs",
+    "/record-export.mjs",
     "/research.mjs",
     "/research-data.mjs",
     "/research-apply.mjs",

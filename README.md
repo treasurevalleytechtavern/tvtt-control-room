@@ -64,6 +64,12 @@ Alphabetical artist lists ignore leading standalone **A**, **An**, and **The**, 
 
 Choose a sortable table heading to change the order. Choose it again to reverse the order.
 
+## Export records
+
+In the administrator workspace, open **Artists**, **Events**, **Venues**, **Genres**, **Promoters**, or **Websites** and choose **Export CSV**. The download includes every row matching the list's current scope, search, and filters, in the current sort order. Check **Include past events** or **Include inactive sites** when you want those records in the corresponding export. Artist, venue, promoter, and genre lists use the shared registries.
+
+Each row has a stable ID and the record's directory or operational fields. Linked organizations, venues, and parent genres have IDs and names. Multiple links, such as event lineup entries, public ticket links, and website targets, are JSON arrays in dedicated columns. Dates and times use the stored values. CSV text is UTF-8 for Excel, and formula-like text is prefixed with an apostrophe. User account IDs, internal notes, private ticket links, and free-form website settings are omitted. Event records can still include unpublished details.
+
 ## Edit an event and connect a website
 
 Choose **New event** or **Edit** in Events. Event details, Lineup, and Tickets and admission start open. Expand the other sections to add promoters, descriptions and SEO, media, tours and genres, publishing, and private notes or sources. Add existing artists and venues from the registry or create missing ones inside the draft. **Save event** saves the draft and its links together once the event migration is enabled. Keep the editor open while working on an unsaved draft.

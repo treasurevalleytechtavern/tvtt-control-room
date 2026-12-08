@@ -1,5 +1,5 @@
 import { label } from './domain.mjs';
-import { passwordPolicyMessage, verificationUrl } from './auth-flow.mjs';
+import { passwordResetUrl, verificationUrl } from './auth-flow.mjs';
 
 export function createMyAccount(dialog, onUser, onClose) {
   const select = id => dialog.querySelector(`#my-account-${id}`);
@@ -12,11 +12,8 @@ export function createMyAccount(dialog, onUser, onClose) {
   const memberships = select('memberships');
   const membershipStatus = select('memberships-status');
   const emailForm = select('change-email');
-  const passwordForm = select('change-password');
-  const currentPassword = select('current-password');
-  const password = select('new-password');
-  const confirmation = select('confirm-password');
-  const code = select('code');
+  const emailButton = emailForm.querySelector('button');
+  const resetButton = select('reset-password');
   let active;
 
   const isOpen = work => work && active === work && dialog.open;
@@ -32,13 +29,6 @@ export function createMyAccount(dialog, onUser, onClose) {
     const pending = select('pending-email');
     pending.hidden = !user.new_email;
     pending.textContent = user.new_email ? `Awaiting confirmation for ${user.new_email}.` : '';
-  }
-
-  function resetPasswordForm() {
-    passwordForm.reset();
-    select('current-fields').hidden = select('code-fields').hidden = true;
-    currentPassword.required = code.required = false;
-    confirmation.setCustomValidity('');
   }
 
   async function readProfile(work, refreshed = false) {
@@ -98,11 +88,8 @@ export function createMyAccount(dialog, onUser, onClose) {
     if (dialog.open) dialog.close();
     profileForm.reset();
     emailForm.reset();
-    resetPasswordForm();
     name.disabled = nameButton.disabled = true;
-    for (const form of [emailForm, passwordForm]) {
-      for (const button of form.querySelectorAll('button')) button.disabled = false;
-    }
+    emailButton.disabled = resetButton.disabled = false;
     for (const feedback of [nameStatus, emailStatus, passwordStatus, membershipStatus]) say(feedback, '');
     memberships.replaceChildren();
     select('email').textContent = select('pending-email').textContent = '';
@@ -158,7 +145,7 @@ export function createMyAccount(dialog, onUser, onClose) {
   emailForm.addEventListener('submit', event => {
     event.preventDefault();
     const email = select('new-email').value.trim();
-    void perform(emailForm.querySelector('button'), emailStatus, 'Requesting email confirmation…', async work => {
+    void perform(emailButton, emailStatus, 'Requesting email confirmation…', async work => {
       if (email.toLowerCase() === work.user.email?.toLowerCase()) {
         say(emailStatus, 'Enter an address different from your current email.', true);
         return;
@@ -178,74 +165,21 @@ export function createMyAccount(dialog, onUser, onClose) {
     });
   });
 
-  passwordForm.addEventListener('input', () => confirmation.setCustomValidity(''));
-  passwordForm.addEventListener('submit', event => {
-    event.preventDefault();
-    if (password.value !== confirmation.value) {
-      confirmation.setCustomValidity('The passwords don’t match.');
-      confirmation.reportValidity();
-      return;
-    }
-    const attributes = { password: password.value };
-    if (currentPassword.value) attributes.current_password = currentPassword.value;
-    if (code.value.trim()) attributes.nonce = code.value.trim();
-    void perform(passwordForm.querySelector('button[type="submit"]'), passwordStatus, 'Saving password…', async work => {
-      const { data, error } = await work.client.auth.updateUser(attributes);
-      if (!isOpen(work)) return;
-      if (!error) {
-        resetPasswordForm();
-        syncUser(data.user);
-        onUser(data.user);
-        say(passwordStatus, 'Password changed.');
+  resetButton.addEventListener('click', () => {
+    void perform(resetButton, passwordStatus, 'Requesting a password reset link…', async work => {
+      const { email } = work.user;
+      if (!email) {
+        say(passwordStatus, 'This account has no sign-in email. Contact the Tech Crew for help.', true);
         return;
       }
-      if (['current_password_required', 'current_password_mismatch'].includes(error.code)) {
-        select('current-fields').hidden = false;
-        select('current-label').textContent = 'Current password';
-        currentPassword.required = true;
-        currentPassword.focus();
-        code.value = '';
-        say(passwordStatus, attributes.nonce ? 'Enter your current password and request a fresh verification code.'
-          : 'Enter your current password to continue.', true);
-      } else if (['reauthentication_needed', 'reauthentication_not_valid'].includes(error.code)) {
-        select('code-fields').hidden = false;
-        if (!currentPassword.required) {
-          select('current-fields').hidden = false;
-          select('current-label').textContent = 'Current password (if you have one)';
-        }
-        code.required = true;
-        code.value = '';
-        if (error.code === 'reauthentication_not_valid') {
-          code.focus();
-          say(passwordStatus, 'That code is invalid or expired. Try again or request a new code.', true);
-        } else {
-          select('send-code').focus();
-          say(passwordStatus, 'Request a verification code, then enter it to save your password.', true);
-        }
-      } else {
-        const message = passwordPolicyMessage(error) ?? (error.code === 'insufficient_aal'
-          ? 'Complete the account’s additional sign-in verification first. Contact the Tech Crew if you need help.'
-          : 'Your password couldn’t be changed. Try again or contact the Tech Crew.');
-        if (error.code === 'same_password' && attributes.nonce) {
-          code.value = '';
-          say(passwordStatus, `${message} Request a fresh verification code before retrying.`, true);
-        } else say(passwordStatus, message, true);
-      }
-    });
-  });
-
-  select('send-code').addEventListener('click', event => {
-    void perform(event.currentTarget, passwordStatus, 'Requesting a verification code…', async work => {
-      const { error } = await work.client.auth.reauthenticate();
+      const { error } = await work.client.auth.resetPasswordForEmail(email, { redirectTo: passwordResetUrl });
       if (!isOpen(work)) return;
       if (error) {
-        say(passwordStatus, error.status === 429 ? 'Wait a few minutes before requesting another code.'
-          : 'A verification code couldn’t be sent. Try again or contact the Tech Crew.', true);
+        say(passwordStatus, error.status === 429 ? 'Wait a few minutes before requesting another reset link.'
+          : 'We couldn’t send a reset link. Try again or contact the Tech Crew.', true);
         return;
       }
-      code.value = '';
-      code.focus();
-      say(passwordStatus, 'Enter the verification code sent to your current sign-in email.');
+      say(passwordStatus, `Reset link sent to ${email}. Check your inbox and spam folder.`);
     });
   });
 

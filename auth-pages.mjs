@@ -1,5 +1,5 @@
 import { connect } from './core.mjs';
-import { readEmailLink, passwordPolicyMessage } from './auth-flow.mjs';
+import { readEmailLink, passwordResetUrl } from './auth-flow.mjs';
 
 const flow = document.body.dataset.authFlow;
 const form = document.getElementById('auth-form');
@@ -23,8 +23,7 @@ function startRecoveryRequest() {
     showStatus('Requesting a reset link…');
     try {
       const { client } = await connect({ temporary: true });
-      const redirectTo = new URL('reset-password/', home).href;
-      const { error } = await client.auth.resetPasswordForEmail(address, { redirectTo });
+      const { error } = await client.auth.resetPasswordForEmail(address, { redirectTo: passwordResetUrl });
       if (error?.name === 'AuthRetryableFetchError' && error.status === 0) throw error;
       // Provider and per-address throttling errors can disclose which addresses exist.
       showStatus('If an account exists for that address, look for a reset link in your inbox or spam folder. Wait a few minutes before requesting another.');
@@ -59,8 +58,13 @@ function returnToRecoveryRequest(reportUnusableLink = false) {
 }
 
 function passwordError(error) {
-  const policy = passwordPolicyMessage(error);
-  if (policy) return policy;
+  if (error.code === 'same_password') return 'Choose a password different from your previous password.';
+  if (error.code === 'weak_password') {
+    if (error.reasons?.includes('pwned')) return 'This password appears in a known breach. Choose a different password.';
+    if (error.reasons?.includes('length')) return 'Choose a longer password.';
+    if (error.reasons?.includes('characters')) return 'Try a password with uppercase and lowercase letters, numbers, and symbols.';
+    return 'This password doesn’t meet the account requirements. Try a stronger password.';
+  }
   if (['current_password_required', 'current_password_mismatch', 'insufficient_aal',
     'reauthentication_needed', 'reauthentication_not_valid'].includes(error.code)) {
     return 'TVTT Core requires additional verification to set this password. Contact Cambria for help.';

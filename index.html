@@ -169,7 +169,9 @@
             <label id="past-label" class="checkbox"><input id="include-past" type="checkbox"> Include past events</label>
             <label id="past-items-label" class="checkbox" hidden><input id="include-past-items" type="checkbox"> <span id="past-items-caption">Include past items</span></label>
             <label id="inactive-sites-label" class="checkbox" hidden><input id="include-inactive-sites" type="checkbox"> Include inactive sites</label>
+            <button id="export-list" type="button" title="Download all records matching this list's filters" hidden disabled>Export CSV</button>
           </div>
+          <p id="csv-status" class="save-status" role="status" hidden></p>
           <p id="media-change-status" class="save-status" role="status" hidden></p>
           <p id="scene-publication-status" class="save-status" role="status" hidden></p>
           <div id="results"></div>
@@ -256,24 +258,10 @@
           </form>
         </section>
         <section aria-labelledby="my-account-password-title">
-          <h3 id="my-account-password-title">Change password</h3>
-          <form id="my-account-change-password" aria-label="Change password">
-            <div class="my-account-field" id="my-account-current-fields" hidden>
-              <label id="my-account-current-label" for="my-account-current-password">Current password</label>
-              <input id="my-account-current-password" name="current-password" type="password" autocomplete="current-password">
-            </div>
-            <label for="my-account-new-password">New password</label>
-            <input id="my-account-new-password" name="new-password" type="password" autocomplete="new-password" required>
-            <label for="my-account-confirm-password">Confirm new password</label>
-            <input id="my-account-confirm-password" name="confirm-password" type="password" autocomplete="new-password" required>
-            <div class="my-account-field" id="my-account-code-fields" hidden>
-              <button id="my-account-send-code" type="button">Email me a verification code</button>
-              <label for="my-account-code">Verification code</label>
-              <input id="my-account-code" name="verification-code" inputmode="numeric" pattern="[0-9]+" autocomplete="one-time-code">
-            </div>
-            <button type="submit">Save password</button>
-            <p id="my-account-password-status" role="status"></p>
-          </form>
+          <h3 id="my-account-password-title">Password</h3>
+          <p id="my-account-reset-hint">We’ll send a reset link to your current sign-in email.</p>
+          <button id="my-account-reset-password" type="button" aria-describedby="my-account-reset-hint">Reset password</button>
+          <p id="my-account-password-status" role="status"></p>
         </section>
         <section aria-labelledby="my-account-memberships-title">
           <h3 id="my-account-memberships-title">Assigned organizations</h3>
