@@ -131,7 +131,7 @@ export function renderVenuePage(venue) {
 <meta property="og:description" content="${escapeHtml(description)}"><meta property="og:url" content="${canonical}">
 ${mainImage ? `<meta property="og:image" content="${escapeHtml(mainImage)}">` : ''}
 <link rel="icon" href="/assets/scene.favicon.png" type="image/png">
-<link rel="stylesheet" href="/assets/site.css"><link rel="stylesheet" href="/assets/scene.css"><link rel="stylesheet" href="/assets/venue.css">
+<link rel="stylesheet" href="/assets/site.css"><link rel="stylesheet" href="/assets/scene.css?v=faa54b2"><link rel="stylesheet" href="/assets/venue.css">
 </head><body class="scene">
 <a class="skip-link" href="#main">Skip to content</a>
 <header class="scene-masthead scene-masthead--compact">

@@ -199,7 +199,7 @@ export function renderArtistPage(artist) {
 <meta property="og:image" content="${escapeHtml(image || siteUrl + 'assets/scene-social.png')}">
 <meta property="og:image:alt" content="${escapeHtml(image ? artist.profile_image_alt_text?.trim() || artist.name : 'Scene Treasure Valley')}">
 <link rel="icon" href="/assets/scene.favicon.png" type="image/png"><link rel="stylesheet" href="/assets/site.css">
-<link rel="stylesheet" href="/assets/scene.css">
+<link rel="stylesheet" href="/assets/scene.css?v=faa54b2">
 <script type="application/ld+json">${JSON.stringify(schema).replace(/</g, '\\u003c')}</script>
 </head><body class="scene"><a class="skip-link" href="#main">Skip to content</a>
   ${artistMastheadMarkup()}
