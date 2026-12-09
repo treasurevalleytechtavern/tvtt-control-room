@@ -50,6 +50,7 @@ PUBLIC_FILES = {
     "/venue-imagery.mjs",
     "/artist-directory.mjs",
     "/profile-template.mjs",
+    "/scene-navigation.mjs",
     "/venue-profile-template.mjs",
     "/record-fields.mjs",
     "/record-export.mjs",

@@ -1,3 +1,5 @@
+import { sceneNavigationMarkup } from './scene-navigation.mjs';
+
 // Artist page markup mirrors assets/profile-template.mjs in tvtt-scene.
 const siteUrl = 'https://scene.treasurevalleytechtavern.com/';
 const directoryPath = 'artists/';
@@ -155,25 +157,15 @@ export function profileContent(artist) {
 }
 
 export function artistMastheadMarkup({ directory = false } = {}) {
-  const lockup = `<span class="scene-wordmark">scene<span>.</span></span>
-        <span class="scene-region">Treasure<br>Valley</span>`;
-  const wordmark = directory
-    ? `<div class="scene-lockup" role="img" aria-label="Scene Treasure Valley">${lockup}</div>`
-    : `<a class="scene-lockup" href="/artists/" aria-label="Scene Treasure Valley artist directory">${lockup}</a>`;
   return `<header class="scene-masthead${directory ? '' : ' scene-masthead--compact'}">
-    <div class="scene-masthead-top">
-      ${wordmark}
-      <nav class="scene-menu" aria-label="Main navigation">
-        <a href="/">Home</a>
-        <a href="/artists/" aria-current="${directory ? 'page' : 'location'}">Artist</a>
-        <a href="/venues/">Venue</a>
-      </nav>
-    </div>
+    <a class="scene-lockup" href="/" aria-label="Scene Treasure Valley home"><span class="scene-wordmark">scene<span>.</span></span>
+      <span class="scene-region">Treasure<br>Valley</span></a>
     <div class="scene-masthead-notes">
-      <p>For the love of the scene.<br><span>Homegrown in Idaho.</span></p>
+      <p>For the love of local music.<br><span>Homegrown in Idaho.</span></p>
       <a class="scene-credit" href="https://treasurevalleytechtavern.com/"><span>Built by</span>Treasure Valley<br>Tech Tavern</a>
     </div>
-  </header>`;
+  </header>
+  ${sceneNavigationMarkup('artists', directory ? 'page' : 'location')}`;
 }
 
 export function artistFooterMarkup() {

@@ -1,3 +1,4 @@
+import { sceneNavigationMarkup } from './scene-navigation.mjs';
 import { escapeHtml, publicUrl, validSlug } from './profile-template.mjs';
 
 export const venueDirectoryUrl = 'https://scene.treasurevalleytechtavern.com/venues/';
@@ -134,18 +135,15 @@ ${mainImage ? `<meta property="og:image" content="${escapeHtml(mainImage)}">` : 
 </head><body class="scene">
 <a class="skip-link" href="#main">Skip to content</a>
 <header class="scene-masthead scene-masthead--compact">
-  <div class="scene-masthead-top">
-    <a class="scene-lockup" href="/venues/" aria-label="Scene Treasure Valley venue directory"><span class="scene-wordmark">scene<span>.</span></span>
+    <a class="scene-lockup" href="/" aria-label="Scene Treasure Valley home"><span class="scene-wordmark">scene<span>.</span></span>
       <span class="scene-region">Treasure<br>Valley</span></a>
-    <nav class="scene-menu" aria-label="Main navigation">
-      <a href="/">Home</a><a href="/venues/" aria-current="location">Venues</a><a href="/artists/">Artists</a>
-    </nav>
-  </div>
+
   <div class="scene-masthead-notes">
-    <p>For the love of the scene.<br><span>Homegrown in Idaho.</span></p>
+    <p>For the love of local music.<br><span>Homegrown in Idaho.</span></p>
     <a class="scene-credit" href="https://treasurevalleytechtavern.com/"><span>Built by</span>Treasure Valley<br>Tech Tavern</a>
   </div>
 </header>
+  ${sceneNavigationMarkup('venues', 'location')}
 <main id="main" class="profile venue-page" tabindex="-1" data-venue-id="${escapeHtml(venue.id)}" data-venue-slug="${escapeHtml(venue.slug)}">
 <a href="/venues/" class="back-link">Back to Venue Directory</a>
 <div id="venue-profile">${venueProfileContent(venue)}</div>
