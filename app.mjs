@@ -465,6 +465,7 @@ function clearWorkspace() {
   $('filter').replaceChildren();
   $('sort').replaceChildren();
   $('include-past').checked = false;
+  $('include-cancelled').checked = false;
   $('include-past-items').checked = false;
   $('include-inactive-sites').checked = false;
   $('venue-region').replaceChildren();
@@ -1271,7 +1272,9 @@ function renderList(scope) {
   const datedTable = datedScreens[state.screen];
   const includePast = $(state.screen === 'events' ? 'include-past' : 'include-past-items').checked;
   const now = new Date();
-  const rows = datedTable && !includePast ? records.filter(row => !isHistoricalRecord(datedTable, row, scope, now)) : records;
+  const hideCancelled = state.screen === 'events' && !$('include-cancelled').checked;
+  const rows = datedTable ? records.filter(row => (!hideCancelled || row.status !== 'cancelled')
+    && (includePast || !isHistoricalRecord(datedTable, row, scope, now))) : records;
   const filter = $('filter');
   const sort = $('sort');
   $('filter-label').hidden = !status;
@@ -1405,7 +1408,7 @@ function render() {
   $('records').hidden = !managing;
   $('results').hidden = managing || managingAccess || reviewing || researching;
   $('access-management').hidden = !managingAccess;
-  $('past-label').hidden = state.screen !== 'events';
+  $('past-label').hidden = $('cancelled-label').hidden = state.screen !== 'events';
   $('past-items-label').hidden = state.screen === 'events' || !datedScreens[state.screen];
   $('past-items-caption').textContent = state.screen === 'media' ? 'Include past and archived items' : 'Include past items';
   $('inactive-sites-label').hidden = state.screen !== 'websites';
@@ -2501,7 +2504,7 @@ $('artist-events-content').addEventListener('click', event => {
   const button = event.target.closest('[data-event]');
   if (button) openEvent(button.dataset.event);
 });
-for (const id of ['search', 'filter', 'sort', 'include-past', 'include-past-items', 'include-inactive-sites', 'venue-region', 'venue-local', 'scene-publication']) {
+for (const id of ['search', 'filter', 'sort', 'include-past', 'include-cancelled', 'include-past-items', 'include-inactive-sites', 'venue-region', 'venue-local', 'scene-publication']) {
   $(id).addEventListener(id === 'search' ? 'input' : 'change', () => {
     if (id === 'sort') state.tableSort.delete(tableSortKey());
     state.limit = tableLimit;
