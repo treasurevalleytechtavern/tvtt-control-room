@@ -20,7 +20,7 @@ begin
   perform public.save_recurring_event(root,null,req,draft);
   select array_agg(scheduled_day order by position_no) into days
     from tvtt_private.event_occurrences where series_id=root;
-  assert days = array['2032-01-31','2032-02-29','2032-03-31','2032-04-30']::date[];
+  assert days = array['2032-01-31','2032-02-29','2032-03-31']::date[];
   select event_id into second_show from tvtt_private.event_occurrences where series_id=root and position_no=1;
   rev := public.event_workspace_snapshot(second_show)->>'revision';
   begin
@@ -39,13 +39,37 @@ begin
   select array_agg(e.event_date order by o.position_no) into days
     from tvtt_private.event_occurrences o join public.events e on o.event_id=e.id
     where o.series_id=root and e.status='active';
-  assert days=array['2032-01-31','2032-03-14','2032-03-28','2032-04-11']::date[];
+  assert days=array['2032-01-31','2032-03-14','2032-03-28']::date[];
   rev := public.event_workspace_snapshot(second_show)->>'revision';
   perform public.save_recurring_event(second_show,rev,gen_random_uuid(),
     '{"event":{"status":"cancelled"},"recurrence":{"scope":"all","until":null}}');
   perform tvtt_private.refresh_event_series();
   assert not exists(select from tvtt_private.event_occurrences o join public.events e on o.event_id=e.id
     where o.series_id=root and e.status='active');
+  -- Simulate the first daily performance passing, then retry the daily job.
+  root := gen_random_uuid();
+  draft := jsonb_build_object('event',jsonb_build_object('name','Daily '||root,'slug','daily-'||root,
+    'status','active','timezone','UTC','event_date',tvtt_private.control_room_event_day('UTC')),
+    'recurrence',jsonb_build_object('scope','create','frequency','daily','until',null));
+  perform public.save_recurring_event(root,null,gen_random_uuid(),draft);
+  assert (select count(*) from tvtt_private.event_occurrences where series_id=root)=3;
+  update public.events set event_date=event_date-1 where id=root;
+  perform tvtt_private.refresh_event_series();
+  perform tvtt_private.refresh_event_series();
+  select array_agg(e.event_date order by e.event_date) into days
+    from tvtt_private.event_occurrences o join public.events e on e.id=o.event_id
+    where o.series_id=root and e.event_date>=tvtt_private.control_room_event_day('UTC');
+  assert days=array[days[1],days[1]+1,days[1]+2] and days[1]=tvtt_private.control_room_event_day('UTC')+1;
+  assert (select count(*) from tvtt_private.event_occurrences where series_id=root)=4;
+
+  -- Short series stop at the inclusive end even when there is room for more.
+  root := gen_random_uuid();
+  draft := jsonb_build_object('event',jsonb_build_object('name','Short '||root,'slug','short-'||root,
+    'status','pending','event_date','2032-06-01'),
+    'recurrence',jsonb_build_object('scope','create','frequency','weekly','until','2032-06-08'));
+  perform public.save_recurring_event(root,null,gen_random_uuid(),draft);
+  perform tvtt_private.refresh_event_series();
+  assert (select count(*) from tvtt_private.event_occurrences where series_id=root)=2;
 end;
 $$;
 rollback;

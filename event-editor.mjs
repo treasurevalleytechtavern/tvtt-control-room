@@ -441,7 +441,7 @@ export function createEventEditor(dialog, { getClient, getScope, getSetupProject
         : draft.seriesScope === 'one' ? 'Edits and cancellations affect only this date.'
         : series && draft.frequency !== series.frequency ? 'The new interval starts at the first date in the selected range. Later bookings move in order.'
         : series ? 'Changed fields and edited lists apply to the selected dates. Shortening the series archives later shows. Notes and URL slugs stay local.'
-        : 'Shows are created a year ahead. Monthly dates use the last day of shorter months.'}</p>` : '');
+        : 'The calendar keeps up to three upcoming shows, including the first date. As dates pass, the daily refresh adds the next show until the series ends.'}</p>` : '');
     const details = (work.proposal && clientName ? `<p class="count">Client <strong>${esc(clientName)}</strong></p>` : '') + row('draft-identity',
       event('name', 'Event name'),
       event('event_type', 'Event type', { choices: choice('events', 'event_type') }),

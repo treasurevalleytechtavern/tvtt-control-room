@@ -102,7 +102,7 @@ Apply the [Local Support migration](supabase/migrations/20261201001200_event_art
 
 ## Recurring events
 
-Apply the [recurring events migration](supabase/migrations/20261217000000_recurring_events.sql) after the unified event editor. Enable pg_cron first for automatic daily renewal. Without it, schedule `select tvtt_private.refresh_event_series()` daily as the migration owner. A save generates shows through the next 366 days or the series end, whichever comes first. A future series starts its initial window on its first date.
+Apply the [recurring events migration](supabase/migrations/20261217000000_recurring_events.sql) after the unified event editor. Then apply the [rolling schedule migration](supabase/migrations/20261217000100_rolling_three_occurrences.sql). It enables pg_cron where available and schedules daily renewal at 08:17 UTC. Without pg_cron, schedule `select tvtt_private.refresh_event_series()` daily as the migration owner. The calendar keeps three upcoming active or pending dates, counting today in the event timezone. It stops at the inclusive end date. Existing bookings stay intact. Series with more than three upcoming dates resume generating when fewer than three remain.
 
 In the administrator event editor, choose **Repeats** and optionally **Repeat through**. The final date is inclusive. The separate **End date and time** describes one performance. Monthly and yearly schedules use the last available day of a shorter month and return to the original day when possible. Search Events for **recurring** or a frequency to find the shows.
 
