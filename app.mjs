@@ -1599,7 +1599,9 @@ function openEvent(id, message = '', section = state.inspectedEvent === id ? sta
     const name = data.tourById.get(row.tour_id)?.name || 'tour';
     return escape(join(name, row.is_primary && 'Primary tour')) + eventDetachButton('event_tours', row.tour_id, name);
   });
-  const overview = `<section><h3>Event details</h3>${venue ? `<p>Venue ${directoryLink('venues', venue.id, venueLabel(venue))}</p>` : ''}${detailFields([
+  const overview = `<section><h3>Event details</h3>
+    ${state.platformAdmin && event.frequency ? '<div class="actions detail-actions"><button type="button" data-cancel-series>Cancel entire series</button></div>' : ''}
+    ${venue ? `<p>Venue ${directoryLink('venues', venue.id, venueLabel(venue))}</p>` : ''}${detailFields([
     ['Client', data.organizationById.get(event.organization_id)?.name],
     ['Booking', label(event.status)], ['Global approval', label(event.publication_status)],
     ['Verification', label(event.verification_status)], ['Event type', label(event.event_type)],
@@ -1839,6 +1841,10 @@ function beginTicketEdit(ticketId) {
 }
 
 $('inspector-content').addEventListener('click', event => {
+  if (event.target.closest('[data-cancel-series]')) {
+    launchEventEditor(state.inspectedEvent, 'cancel-series');
+    return;
+  }
   const profile = event.target.closest('[data-directory-record]');
   if (profile) {
     void directoryProfiles.open(profile.dataset.directoryTable, profile.dataset.directoryRecord, { admin: true });

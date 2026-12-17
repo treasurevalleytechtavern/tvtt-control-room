@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { newEventDraft, serializeEventDraft, validateEventDraft } from '../event-draft.mjs';
+import { prepareSeriesCancellation, newEventDraft, serializeEventDraft, validateEventDraft } from '../event-draft.mjs';
 import { saveEventWorkspace } from '../core.mjs';
 
 const show = { name: 'Open mic', event_date: '2030-01-31', slug: 'open-mic' };
@@ -36,4 +36,18 @@ test('cancelling defaults to one occurrence and does not carry an unsaved series
     draft.frequency = 'biweekly';
     assert.deepEqual(serializeEventDraft(draft, snapshot, []).recurrence, { frequency: 'biweekly', scope, until: null });
   }
+});
+
+test('explicit series cancellation works even from a previously cancelled occurrence', () => {
+  const cancelled = { ...snapshot, event: { ...show, status: 'cancelled' } };
+  const draft = newEventDraft(cancelled);
+  draft.seriesScope = 'all';
+  assert.equal(serializeEventDraft(draft, cancelled, []).event.status, undefined);
+  prepareSeriesCancellation(draft, cancelled);
+  const payload = serializeEventDraft(draft, cancelled, []);
+  assert.deepEqual(payload.event, { status: 'cancelled' });
+  assert.deepEqual(payload.recurrence, { frequency: 'monthly', scope: 'all', until: '2030-05-31' });
+  draft.seriesScope = 'one';
+  assert.equal(serializeEventDraft(draft, cancelled, []).event.status, undefined);
+  assert.throws(() => prepareSeriesCancellation(draft, { event: show }), /current series/);
 });

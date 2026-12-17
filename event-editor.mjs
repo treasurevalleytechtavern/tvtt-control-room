@@ -1,6 +1,6 @@
 import { loadEventEditor, saveEventWorkspace, saveBasicEvent, eventUploadExtensions, finishEventUpload } from './core.mjs';
 import { associatedArtists, associatedVenues, eligibleTours, suggestedWebsites, eventSlug, hasRelatedChanges,
-  newEventDraft, restoreSubmission, rowKeys, sameEventSnapshot, serializeEventDraft, serializeSubmission,
+  cancellingEntireSeries, prepareSeriesCancellation, newEventDraft, restoreSubmission, rowKeys, sameEventSnapshot, serializeEventDraft, serializeSubmission,
   submissionOrganizationDefaults, validateEventDraft } from './event-draft.mjs';
 import { httpUrl, indexArtistGenres, label, lineupGenreIds } from './domain.mjs';
 import { recordTypes } from './record-fields.mjs';
@@ -207,6 +207,10 @@ export function createEventEditor(dialog, { getClient, getScope, getSetupProject
           work.dirty = false;
         } else applyOrganizationDefaults(work);
       }
+      if (action === 'cancel-series' && id && !proposal) {
+        prepareSeriesCancellation(work.draft, work.snapshot);
+        work.dirty = true;
+      }
       if (action === 'cancel-event' && id) {
         work.draft.event.status = 'cancelled';
         work.dirty = true;
@@ -219,7 +223,7 @@ export function createEventEditor(dialog, { getClient, getScope, getSetupProject
       save.disabled = work.readOnly;
       if (submitForReview) submitForReview.hidden = !proposal || work.readOnly || loaded.state === 'submitted';
       if (proposal) void loadArtworkPreviews(work);
-      const focusField = action === 'reschedule' ? 'event_date' : action === 'cancel-event' ? 'cancellation_message' : 'name';
+      const focusField = action === 'reschedule' ? 'event_date' : ['cancel-event', 'cancel-series'].includes(action) ? 'cancellation_message' : 'name';
       const focus = proposal?.section ? `[data-draft-section="${CSS.escape(proposal.section)}"] > summary`
         : action === 'tours' ? '[data-draft-section="connections"] > summary' : `[data-field="${focusField}"]`;
       body.querySelector(focus)?.focus();
@@ -416,6 +420,8 @@ export function createEventEditor(dialog, { getClient, getScope, getSetupProject
 
     const row = (layout, ...fields) => `<div class="event-fields draft-details-row ${layout}">${fields.join('')}</div>`;
     const series = snapshot?.series;
+    const cancellingAll = cancellingEntireSeries(draft, snapshot);
+    if (!work.proposal) save.textContent = cancellingAll ? 'Cancel entire series' : 'Save event';
     const recurring = draft.frequency !== 'none';
     const schedule = work.proposal || !work.atomicSave ? '' : grid(
       series ? input('settings', 'seriesScope', 'Apply changes to', draft.seriesScope, { choices: [
@@ -452,6 +458,9 @@ export function createEventEditor(dialog, { getClient, getScope, getSetupProject
       event('timezone', 'Timezone', { placeholder: 'America/Denver' }), event('age_restriction', 'Age policy'),
     )
       + schedule
+      + (series && !series.retired && !work.proposal ? cancellingAll
+        ? '<p role="status">Saving will cancel every occurrence, including past dates, and stop future repeats. Records will be kept.</p>'
+        : '<button type="button" data-draft-action="cancel-series">Cancel entire series</button>' : '')
       + fold('End date and time', grid(event('end_date', 'End date', { type: 'date' }), event('end_time', 'End time', { type: 'time' })), Boolean(e.end_date || e.end_time))
       + (snapshot && e.event_date && e.event_date !== snapshot.event.event_date
         ? '<p class="count">Saving the changed date keeps the original date in the event history.</p>' : '')
@@ -911,6 +920,13 @@ export function createEventEditor(dialog, { getClient, getScope, getSetupProject
     const work = active;
     if (!button || !work?.draft || work.saving || work.committed) return;
     const { draftAction: action, linkSection: section, target } = button.dataset;
+    if (action === 'cancel-series' && !work.proposal && !work.readOnly) {
+      prepareSeriesCancellation(work.draft, work.snapshot);
+      work.dirty = true;
+      refreshSection(work, button);
+      body.querySelector('[data-field="cancellation_message"]')?.focus();
+      return;
+    }
     if (action === 'request-directory') {
       const panel = body.querySelector('[data-draft-section="research"]');
       panel.open = true;
@@ -1062,6 +1078,8 @@ export function createEventEditor(dialog, { getClient, getScope, getSetupProject
       if (partialTimes.length) payload.time_parts = Object.fromEntries(partialTimes
         .map(([key, { date, time }]) => [key, { date, time }]));
     }
+    if (!work.committed && payload.recurrence?.scope === 'all' && payload.event.status === 'cancelled'
+      && !confirm('Cancel every occurrence of “' + work.draft.event.name + '”, including past dates, and stop future repeats? This will also save any other changes in this draft.')) return;
     if (!work.committed && !work.atomicSave && (hasRelatedChanges(payload) || work.files.size)) {
       const setup = body.querySelector('.draft-setup');
       if (setup) setup.open = true;

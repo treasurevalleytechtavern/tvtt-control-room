@@ -149,10 +149,24 @@ function changedFields(row, original, keys) {
     .map(key => [key, normalize(row[key])]));
 }
 
+export function prepareSeriesCancellation(draft, snapshot) {
+  if (!snapshot?.series || snapshot.series.retired) throw new Error('Open a current series occurrence to cancel the series.');
+  draft.seriesScope = 'all';
+  draft.event.status = 'cancelled';
+  draft.cancelSeries = true;
+}
+
+export function cancellingEntireSeries(draft, snapshot) {
+  return snapshot?.series && draft.seriesScope === 'all' && draft.event.status === 'cancelled'
+    && (draft.cancelSeries || snapshot.event.status !== 'cancelled');
+}
+
 export function serializeEventDraft(draft, snapshot, uploads) {
   const event = changedFields(draft.event, snapshot?.event, eventFields);
   if ((!snapshot || 'slug' in event) && !event.slug) event.slug = eventSlug([draft.event.name, draft.event.event_date].filter(Boolean).join(' '));
   if ('display_mode' in event && !event.display_mode) event.display_mode = 'full';
+  // An already cancelled date must still send the explicit cancellation to its siblings.
+  if (cancellingEntireSeries(draft, snapshot)) event.status = 'cancelled';
   const payload = { event, match_websites: draft.matchWebsites };
   if (draft.frequency && draft.frequency !== 'none') {
     payload.recurrence = { frequency: draft.frequency, scope: draft.seriesScope,
