@@ -415,6 +415,27 @@ export function createEventEditor(dialog, { getClient, getScope, getSetupProject
       ? directoryLink('venues', e.venue_id, 'View venue profile') : '';
 
     const row = (layout, ...fields) => `<div class="event-fields draft-details-row ${layout}">${fields.join('')}</div>`;
+    const series = snapshot?.series;
+    const recurring = draft.frequency !== 'none';
+    const schedule = work.proposal || !work.atomicSave ? '' : grid(
+      series ? input('settings', 'seriesScope', 'Apply changes to', draft.seriesScope, { choices: [
+        ['one', 'This occurrence only'], ['future', 'This and future occurrences'], ['all', 'Entire series'],
+      ] }) : '',
+      draft.seriesScope === 'one' ? '' : input('settings', 'frequency', 'Repeats', draft.frequency, { choices: [
+        ...(series ? [] : [['none', 'Does not repeat']]), 'daily', 'weekly', ['biweekly', 'Every two weeks'],
+        'monthly', ['quarterly', 'Every three months'], 'yearly',
+      ] }),
+      recurring && draft.seriesScope !== 'one'
+        ? input('settings', 'seriesUntil', 'Repeat through (optional)', draft.seriesUntil,
+          { type: 'date', min: series?.scheduled }) : '',
+    ) + (recurring ? `<p class="count" data-draft-key="series-info">${series
+      ? esc(`${label(series.frequency)} from ${series.start}${series.until ? ' through ' + series.until : ' · no end date'}. `)
+      : 'Leave the end blank to repeat indefinitely. '}
+      ${series?.retired ? 'Outside the series dates. Extend the series from an active date to restore it.'
+        : draft.seriesScope === 'one' ? 'Edits and cancellations affect only this date.'
+        : series && draft.frequency !== series.frequency ? 'The new interval starts at the first date in the selected range. Later bookings move in order.'
+        : series ? 'Changed fields and edited lists apply to the selected dates. Shortening the series archives later shows. Notes and URL slugs stay local.'
+        : 'Shows are created a year ahead. Monthly dates use the last day of shorter months.'}</p>` : '');
     const details = (work.proposal && clientName ? `<p class="count">Client <strong>${esc(clientName)}</strong></p>` : '') + row('draft-identity',
       event('name', 'Event name'),
       event('event_type', 'Event type', { choices: choice('events', 'event_type') }),
@@ -430,6 +451,7 @@ export function createEventEditor(dialog, { getClient, getScope, getSetupProject
       event('status', 'Booking status', { choices: snapshot ? choice('events', 'status').filter(value => !work.proposal || value !== 'archived') : ['pending', ['active', 'Confirmed']] }),
       event('timezone', 'Timezone', { placeholder: 'America/Denver' }), event('age_restriction', 'Age policy'),
     )
+      + schedule
       + fold('End date and time', grid(event('end_date', 'End date', { type: 'date' }), event('end_time', 'End time', { type: 'time' })), Boolean(e.end_date || e.end_time))
       + (snapshot && e.event_date && e.event_date !== snapshot.event.event_date
         ? '<p class="count">Saving the changed date keeps the original date in the event history.</p>' : '')
@@ -817,6 +839,11 @@ export function createEventEditor(dialog, { getClient, getScope, getSetupProject
       return;
     }
     if (input.tagName !== 'SELECT') return;
+    if (input.dataset.editPart === 'settings') {
+      updateField(work, input);
+      refreshSection(work, input);
+      return;
+    }
     if (input.dataset.editPart === 'artwork') { updateField(work, input); return; }
     if (input.dataset.addLink) addLink(work, input.dataset.addLink, input.value);
     else if (input.dataset.editPart) {

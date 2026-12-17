@@ -100,6 +100,18 @@ Website publication uses the existing published views. A site's integration shou
 
 Apply the [Local Support migration](supabase/migrations/20261201001200_event_artist_local_support.sql) before releasing the new lineup role. Website templates can use `published_event_artists.role = 'local_support'` to highlight these artists and continue ordering the lineup by `billing_order`.
 
+## Recurring events
+
+Apply the [recurring events migration](supabase/migrations/20261217000000_recurring_events.sql) after the unified event editor. Enable pg_cron first for automatic daily renewal. Without it, schedule `select tvtt_private.refresh_event_series()` daily as the migration owner. A save generates shows through the next 366 days or the series end, whichever comes first. A future series starts its initial window on its first date.
+
+In the administrator event editor, choose **Repeats** and optionally **Repeat through**. The final date is inclusive. The separate **End date and time** describes one performance. Monthly and yearly schedules use the last available day of a shorter month and return to the original day when possible. Search Events for **recurring** or a frequency to find the shows.
+
+Open a date and choose **Apply changes to**. The default edits or cancels one occurrence. **This and future occurrences** follows the original booking order, even after a one-off move. **Entire series** includes past dates. Changing the interval moves bookings in order from the first selected date. Shortening the series archives later dates. Extend it from a remaining date to restore them. Changed fields and edited lists are shared across the selected dates. Private notes, research, verification and individual event slugs stay local.
+
+New bookings start private. Reopen one, choose **Entire series**, and approve both the overall event and its Scene destination in **Publishing and announcements** when ready. Confirm artist appearances and select the venue. Scene uses its usual publication, location and show-type filters, date ordering and directory feeds. Review shared ticket URLs, sale dates and publication windows before approval. These timestamps are absolute, while set times follow each performance's local date.
+
+Run `node --test tests/recurring-events.test.mjs` for draft and routing tests. Run [the rollback test](tests/recurring-events.sql.test) against a disposable migrated database with a platform administrator.
+
 ## Optimize new image uploads
 
 The event inspector, event editor, and client artwork picker prepare new images in the browser before uploading to Supabase. Check the preview, original and optimized sizes, and selected dimensions before saving. By default the app uploads one file, using the optimized version when it is smaller. It targets 1800 px on the longest edge and 85% WebP quality for photos, keeps the aspect ratio, and never enlarges images. Transparent PNGs use PNG and keep their alpha channel. Smaller transparent images and already-sized WebP images keep their source bytes.

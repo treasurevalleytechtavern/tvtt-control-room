@@ -38,6 +38,9 @@ export function newEventDraft(snapshot, scope) {
     verification_status: 'not_checked', display_mode: 'full',
   };
   return {
+    frequency: snapshot?.series?.frequency || 'none',
+    seriesUntil: snapshot?.series?.until || null,
+    seriesScope: snapshot?.series ? 'one' : 'create',
     event, matchWebsites: !snapshot, new_artists: [], new_venues: [], new_sources: [],
     ...Object.fromEntries(Object.keys(rowKeys).map(section => [section, (snapshot?.[section] || []).map(row => ({ ...row }))])),
   };
@@ -63,6 +66,7 @@ export function serializeSubmission(draft, snapshot, artwork) {
   const changes = serializeEventDraft(draft, snapshot, []);
   for (const field of reviewOnlyFields) delete changes.event[field];
   delete changes.match_websites;
+  delete changes.recurrence;
   const attached = new Set(draft.media.map(row => row.asset_id));
   if (artwork.some(row => attached.has(row.id))) changes.artwork = artwork.filter(row => attached.has(row.id));
   for (const field of ['submission_note', 'directory_request']) {
@@ -150,6 +154,10 @@ export function serializeEventDraft(draft, snapshot, uploads) {
   if ((!snapshot || 'slug' in event) && !event.slug) event.slug = eventSlug([draft.event.name, draft.event.event_date].filter(Boolean).join(' '));
   if ('display_mode' in event && !event.display_mode) event.display_mode = 'full';
   const payload = { event, match_websites: draft.matchWebsites };
+  if (draft.frequency && draft.frequency !== 'none') {
+    payload.recurrence = { frequency: draft.frequency, scope: draft.seriesScope,
+      until: draft.seriesScope === 'one' ? snapshot.series.until : draft.seriesUntil || null };
+  }
   const detach = {};
   for (const [section, key] of Object.entries(rowKeys)) {
     const previous = new Map((snapshot?.[section] || []).map(row => [row[key], row]));
@@ -198,6 +206,13 @@ export function sameEventSnapshot(before, after) {
 export function validateEventDraft(draft, snapshot, { incomplete = false, submission = false } = {}) {
   const event = draft.event;
   if (!incomplete && !normalize(event.name)) return ['details', 'Enter an event name.'];
+  if (!submission && draft.frequency && draft.frequency !== 'none') {
+    if (!event.event_date) return ['details', 'Choose the first performance date.'];
+    if (snapshot?.series?.retired) return ['details', 'Extend the series from an active date before editing this occurrence.'];
+    if (draft.seriesScope !== 'one' && draft.seriesUntil && draft.seriesUntil < (snapshot?.series?.scheduled || event.event_date)) {
+      return ['details', 'The series end must be on or after this scheduled performance.'];
+    }
+  }
   if (submission && !incomplete && !event.event_date) return ['details', 'Enter the show date before submitting.'];
   if (!submission && event.slug && !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(event.slug)) return ['publishing', 'Use lowercase letters, digits and hyphens in the event URL slug.'];
   if (!submission && !event.slug && !eventSlug([event.name, event.event_date].filter(Boolean).join(' '))) return ['publishing', 'Enter a URL slug using lowercase letters, digits and hyphens.'];

@@ -249,7 +249,18 @@ export async function readWorkspace(client, signal) {
   const tables = await Promise.all(Object.entries(queries).map(async ([table, [fields, order]]) => [
     table, await readTable(client, table, fields, order, signal),
   ]));
-  return Object.fromEntries(tables);
+  const workspace = Object.fromEntries(tables);
+  try {
+    const repeats = await readTable(client, 'control_room_event_repeats', 'event_id,frequency', 'event_id', signal);
+    const byEvent = new Map(repeats.map(row => [row.event_id, row.frequency]));
+    for (const event of workspace.events) {
+      if (byEvent.has(event.id)) event.frequency = byEvent.get(event.id);
+    }
+  } catch (error) {
+    // Older projects can still open the regular events workspace before migration.
+    if (!['PGRST205', '42P01'].includes(error.code)) throw error;
+  }
+  return workspace;
 }
 
 export async function readRecordsByIds(client, table, fields, order, key, ids, signal) {
@@ -327,9 +338,10 @@ export async function loadEventEditor(client, id, signal) {
 }
 
 export async function saveEventWorkspace(client, id, revision, requestId, draft) {
-  const { data, error } = await client.rpc('save_event_workspace', {
+  const { data, error } = await client.rpc(draft.recurrence ? 'save_recurring_event' : 'save_event_workspace', {
     target_event_id: id, expected_revision: revision, request_id: requestId, draft,
   });
+  if (draft.recurrence && error?.code === 'PGRST202') throw new Error('Apply the recurring events migration before saving a series.');
   if (error?.code === '40001') throw new Error('This event or one of its links changed. Reopen it before saving.');
   if (error?.code === '23505') throw new Error('A slug, ticket, or linked record already exists. Check for duplicates.');
   if (error?.code === '23503') throw new Error('A related record is no longer available. Reopen the event and select it again.');
@@ -391,7 +403,7 @@ async function readTable(client, table, fields, order, signal, filter) {
     for (const column of order.split(',')) query = query.order(column);
     const { data, error, count } = await query.range(rows.length, rows.length + size - 1)
       .abortSignal(signal);
-    if (error) throw new Error(`Could not load ${table.replaceAll('_', ' ')} (${error.code || 'connection error'}).`);
+    if (error) throw Object.assign(new Error(`Could not load ${table.replaceAll('_', ' ')} (${error.code || 'connection error'}).`), { code: error.code });
     rows.push(...data);
     if (data.length === 0 || (count !== null && rows.length >= count)) return rows;
   }

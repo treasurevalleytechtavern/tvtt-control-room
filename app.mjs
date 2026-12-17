@@ -945,7 +945,7 @@ const eventGenreNames = (scope, id) => eventGenreIds(scope, id)
 function eventsTable(scope) {
   const venue = row => venueLabel(scope.venueById.get(row.venue_id));
   return [
-    field('Event', row => eventButton(row), row => row.name),
+    field('Event', row => eventButton(row) + (row.frequency ? ` <small>↻ ${text(label(row.frequency))}</small>` : ''), row => row.name),
     field('Date', row => text(row.event_date), row => Date.parse(row.event_date)),
     field('Venue', row => text(venue(row)), venue),
     field('Booking', row => badge(row.status), row => row.status),
@@ -1171,7 +1171,7 @@ function recordList(scope) {
       rows: scope.events,
       columns: [...eventsTable(scope), field('Genres', row => text(eventGenreNames(scope, row.id).join(' · ')), row => eventGenreNames(scope, row.id).join(' · '))],
       date: row => row.event_date, status: row => row.status,
-      search: row => join(row.name, row.event_date, venueLabel(scope.venueById.get(row.venue_id)),
+      search: row => join(row.name, row.event_date, row.frequency && 'recurring', row.frequency, venueLabel(scope.venueById.get(row.venue_id)),
         ...eventGenreNames(scope, row.id),
         ...(scope.lineupByEvent.get(row.id) || []).map(link => scope.artistById.get(link.artist_id)?.name),
         ...(scope.toursByEvent.get(row.id) || []).map(link => scope.tourById.get(link.tour_id)?.name)),
