@@ -124,18 +124,37 @@ export function createPublisher(host){
   let client,org,screen,snapshot,previous,draft,sites,tab,dirty,busy,version=0,stage,previewAt
   const id=s=>dialog.querySelector(s)
   let platform,canPublish,legacy,owner,selectedSite,artistFilter='',lastContext,previewSite=''
+  let directory=[],pendingPick
   const options=(rows,value,empty='')=>(empty?'<option value="">'+esc(empty)+'</option>':'')+
     rows.map(a=>`<option value="${esc(a.id)}" ${a.id===value?'selected':''}>${esc(a.name)}</option>`).join('')
   const artistName=key=>snapshot.artists?.find(a=>a.id===key)?.name||'Unassigned'
   const website=key=>snapshot.websites?.find(w=>w.id===key)
   const destinations=artist=>snapshot.websites?.filter(w=>w.host && w.artists.includes(artist))||[]
   // Directory membership alone includes tour guests. Only a music site link qualifies a primary.
-  const primaryArtists=()=>snapshot.artists.filter(a=>destinations(a.id).length)
+  const primaryArtists=(data=snapshot)=>data.artists.filter(a=>data.websites.some(w=>w.host && w.artists.includes(a.id)))
+  async function otherArtists(state,current){
+    const clients=state.data.organizations.filter(o=>o.status==='active' && o.organization_type!=='studio' && o.id!==current &&
+      (!state.data.websites?.length || state.data.websites.some(w=>w.organization_id===o.id)))
+    const db=state.client
+    const results=await Promise.allSettled(clients.map(async o=>{
+      const {data,error}=await db.rpc('artist_editor_v1',{client_id:o.id,operation:'read'})
+      if(error) throw error
+      return primaryArtists(data).map(({id,name})=>({id,name,clientId:o.id,clientName:o.name}))
+    }))
+    return {rows:results.flatMap(r=>r.value||[]),partial:results.some(r=>r.status==='rejected')}
+  }
+  function artistPicker(artists){
+    const rows=[...directory.filter(a=>a.clientId!==org),...artists.map(a=>({...a,clientId:org,clientName:owner.name}))]
+      .sort((a,b)=>a.name.localeCompare(b.name))
+    if(!rows.length) return ''
+    const choices=rows.map(a=>`<option value="${esc(a.id)}" data-client="${esc(a.clientId)}" ${a.clientId===org&&a.id===artistFilter?'selected':''}>${esc(a.name)}${platform&&a.name!==a.clientName?' · '+esc(a.clientName):''}</option>`)
+    return `<label>Artist <select data-filter-artist><option value="">${owner?'All music artists':'Choose an artist'}</option>${choices.join('')}</select></label>`
+  }
   const rpc=async args=>{
     const params={client_id:org,...args}
     const db=client
     const {data,error}=await db.rpc('artist_editor_v1',params)
-    if(error?.code==='PGRST202' && platform && owner.slug==='oathbound'){
+    if(error?.code==='PGRST202' && platform && owner?.slug==='oathbound'){
       const old=await db.rpc('oathbound_editor_v1',params)
       if(!old.error) return old.data
     }
@@ -151,6 +170,8 @@ export function createPublisher(host){
     draft=previous=snapshot=client=org=screen=owner=lastContext=selectedSite=null
     dirty=busy=false
     artistFilter=''
+    directory=[]
+    pendingPick=null
   }
   function siteList(){
     if(legacy) return ''
@@ -185,11 +206,13 @@ export function createPublisher(host){
         ${button('settings','Edit both sites')}</div>`:''
     if(screen==='websites'){
       host.innerHTML=both+siteList()
+    }else if(!owner){
+      host.innerHTML=artistPicker([])||'<p>No artists are linked to a music website yet. Connect an artist under Websites.</p>'
     }else{
       const artists=legacy?[]:primaryArtists()
       if(!artists.some(a=>a.id===artistFilter)) artistFilter=''
       host.innerHTML=`<div class="ob-line"><h2>${esc(artistFilter?artistName(artistFilter):owner.name)} · Music</h2>
-        ${!artists.length?'':`<label>Artist <select data-filter-artist>${options(artists,artistFilter,'All music artists')}</select></label>`}
+        ${artistPicker(artists)}
         ${legacy||artists.length?button('new','New release','class="primary"'):''}</div>
         ${!legacy&&!artists.length?'<p>No artists are linked to a music website for this client. A platform administrator can link one under Websites.</p>':''}
         ${snapshot.releases.map((r,i)=>artistFilter && r.artist_id!==artistFilter?'':`<article class="ob-line">
@@ -207,18 +230,32 @@ export function createPublisher(host){
     }
   }
   host.addEventListener('change',e=>{
-    if(e.target.matches('[data-filter-artist]')){artistFilter=e.target.value;list()}
+    if(!e.target.matches('[data-filter-artist]')) return
+    const target=e.target.selectedOptions[0]?.dataset.client
+    if(platform && target && target!==org){
+      const picker=document.getElementById('client')
+      picker.value=target
+      if(picker.value!==target) return void show(lastContext,true)
+      pendingPick={clientId:target,artist:e.target.value}
+      picker.dispatchEvent(new Event('change'))
+      return
+    }
+    artistFilter=e.target.value
+    list()
   })
   async function show(state,force=false){
     if(!['music','websites'].includes(state.screen) || (!state.platformAdmin&&!state.member)) return reset()
     const chosen=state.member || state.data?.organizations.find(o=>o.status==='active'&&o.id===state.scope)
-    if(!chosen){
+    const browse=state.platformAdmin && state.screen==='music' && state.data
+    if(!chosen && !browse){
       reset()
       host.hidden=false
-      host.textContent='Select a client in the sidebar to manage music and website settings.'
+      host.textContent=state.data?'Choose an active client to manage website settings.':'Loading…'
       return
     }
-    if(!force && client===state.client && org===chosen.id && screen===state.screen) return
+    if(!force && client===state.client && org===chosen?.id && screen===state.screen) return
+    const selection=pendingPick?.clientId===chosen?.id?pendingPick?.artist:''
+    const filter=selection || (org===chosen?.id && client===state.client?artistFilter:'')
     reset()
     const token=version
     lastContext=state
@@ -226,16 +263,22 @@ export function createPublisher(host){
     platform=!!state.platformAdmin
     canPublish=platform||['owner','admin'].includes(chosen.role)
     client=state.client
-    org=owner.id
+    org=owner?.id
+    artistFilter=filter
     screen=state.screen
     host.hidden=false
     host.textContent='Loading music…'
     try{
-      const result=await rpc({operation:'read'})
+      const [result,others]=await Promise.all([
+        owner?rpc({operation:'read'}):{artists:[],websites:[],releases:[]},
+        browse?otherArtists(state,org):{rows:[]}
+      ])
       if(token!==version) return
+      directory=others.rows
       snapshot=result
       legacy=!result.artists
       list(legacy?'Oathbound is available. Install the multi-artist SQL to connect other artists.':'')
+      if(others.partial) host.insertAdjacentHTML('beforeend','<p role="alert">Some artists could not be loaded.</p>'+button('retry','Try again'))
     }catch(e){
       if(token===version) host.innerHTML=`<p role="alert">${esc(e.message)}</p>${button('retry','Try again')}`
     }

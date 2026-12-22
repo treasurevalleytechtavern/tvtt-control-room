@@ -12,7 +12,9 @@ Refresh Control Room. Choose Oathbound, open Music and compare 001, 002 and the 
 
 Apply [the music artist guard](supabase/migrations/20261222000300_music_artist_eligibility.sql) after the multi-artist migration. Expect music_artist_guard_installed to be true. This enforces the same rule on new database inserts as on the Music screen. Existing releases remain available for editing.
 
-Select a client explicitly. Primary artists need a Website artists link to a connected music domain for that client. A lineup appearance, client directory entry, tour website link or featured credit alone grants no release access. Development sites allow drafting. Public visibility still requires an active website, enabled release and approved destination.
+Open Music and choose an artist from the Artist dropdown. Platform admins can start from All clients. Choosing an artist also selects the corresponding client. All music artists shows the current client's catalog. Client members only see their own organization's choices.
+
+Primary artists need a Website artists link to a connected music domain for that client. A lineup appearance, client directory entry, tour website link or featured credit alone grants no release access. Development sites allow drafting. Public visibility still requires an active website, enabled release and approved destination.
 
 1. Select the organization under Client. Create it first if needed. In Artists create or edit the artist and assign that organization. The primary artist owns the release number and page name.
 2. In Websites create a dedicated website for the music subdomain, with the same organization and a unique slug. Use Artist for website type and publishing scope. Disable automatic event matching for a music-only site. Keep the site in development until it should serve music.
