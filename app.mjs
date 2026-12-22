@@ -19,6 +19,7 @@ import { createResearchWorkbench } from './research-workbench.mjs';
 import { buildRecordExport, downloadRecordExport, exportableTables } from './record-export.mjs';
 
 const $ = id => document.getElementById(id);
+const clientPublisher = createPublisher($('client-music'));
 const publisher = createPublisher($('ob-publishing'));
 const escapes = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 const escape = value => String(value ?? '').replace(/[&<>"']/g, character => escapes[character]);
@@ -289,6 +290,9 @@ function renderAccount() {
 function renderClientOrganization() {
   const organization = state.clientOrganizations?.find(row => row.id === $('client-organization').value);
   if (!organization) return;
+  if (clientEditorRoles.has(organization.role)) {
+    void clientPublisher.show({client:state.client, member:organization, screen:'music'},true);
+  } else clientPublisher.reset();
   $('client-title').textContent = organization.name;
   $('client-role').textContent = organizationRole(organization.role);
   void clientWorkspace.load(organization.id, organization.role);
@@ -410,6 +414,7 @@ function clearWorkspace() {
   state.request?.abort();
   state.request = null;
   publisher.reset();
+  clientPublisher.reset();
   state.data = null;
   state.administratorStatus = 'checking';
   state.memberships = null;

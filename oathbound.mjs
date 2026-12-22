@@ -1,3 +1,4 @@
+import { downloadSite } from './music-package.mjs'
 import { release } from './release-preview.mjs'
 
 const home = 'https://oathboundband.com/'
@@ -55,7 +56,7 @@ function normalize(draft,sites){
   }
   if(sites){
     if(d.credit) checkLink(d.creditUrl)
-    for(const name of ['tour','music']){
+    for(const name of d.tour?['tour','music']:['music']){
       const s=d[name]
       if(s.accent && !/^#[\da-f]{6}$/i.test(s.accent)) throw Error('Use a six-digit color such as #ffffff.')
       if(s.logo) checkLink(s.logo)
@@ -75,7 +76,7 @@ function normalize(draft,sites){
     throw Error('Use lowercase letters, numbers and single hyphens for a unique page name.')
   if(d.release_at && (!d.title?.trim() || !d.slug)) throw Error('A scheduled release needs a title and page name.')
   if(d.announce_at && (!d.release_at || Date.parse(d.announce_at)>Date.parse(d.release_at))) throw Error('Set release at or after announcement.')
-  if(d.enabled && !d.release_at && !d.teaser?.trim()) throw Error('Enter a teaser or set a release date before enabling.')
+  if(!d.destinations && d.enabled && !d.release_at && !d.teaser?.trim()) throw Error('Enter a teaser or set a release date before enabling.')
   if(d.cover && !/^\/assets\/[\w.-]+$/.test(d.cover)) checkLink(d.cover)
   if(d.presave) checkLink(d.presave)
   const pairs=d.links.map(({label,url})=>{
@@ -99,7 +100,7 @@ export function project(r,stage,at){
   const live=stage==='released'
   const when=r.release_at || new Date().toISOString()
   const date=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Los_Angeles'}).format(new Date(when))
-  return {phase:stage,code:r.code,title:r.title||'Untitled',kind:r.kind,releaseAt:when,date,
+  return {phase:stage,code:r.code,artist:r.artist,featured:r.featured,title:r.title||'Untitled',kind:r.kind,releaseAt:when,date,
     cover:r.cover?.startsWith('/assets/') ? music+'public'+r.cover : r.cover,
     message:live?r.description:r.announcement,credits:live?r.credits:null,
     links:live?r.links:r.presave?{'Pre-save':r.presave}:{},
@@ -122,9 +123,21 @@ export function createPublisher(host){
   document.body.append(dialog)
   let client,org,screen,snapshot,previous,draft,sites,tab,dirty,busy,version=0,stage,previewAt
   const id=s=>dialog.querySelector(s)
+  let platform,canPublish,legacy,owner,selectedSite,artistFilter='',lastContext,previewSite=''
+  const options=(rows,value,empty='')=>(empty?'<option value="">'+esc(empty)+'</option>':'')+
+    rows.map(a=>`<option value="${esc(a.id)}" ${a.id===value?'selected':''}>${esc(a.name)}</option>`).join('')
+  const artistName=key=>snapshot.artists?.find(a=>a.id===key)?.name||'Unassigned'
+  const website=key=>snapshot.websites?.find(w=>w.id===key)
+  const destinations=artist=>snapshot.websites?.filter(w=>w.host && w.artists.includes(artist))||[]
   const rpc=async args=>{
-    const {data,error}=await client.rpc('oathbound_editor_v1',{client_id:org,...args})
-    if(error) throw Error(error.code==='PGRST202'||error.code==='42883'?'Install the Oathbound publishing SQL in Supabase, then refresh.':error.message)
+    const params={client_id:org,...args}
+    const db=client
+    const {data,error}=await db.rpc('artist_editor_v1',params)
+    if(error?.code==='PGRST202' && platform && owner.slug==='oathbound'){
+      const old=await db.rpc('oathbound_editor_v1',params)
+      if(!old.error) return old.data
+    }
+    if(error) throw Error(error.code==='PGRST202'?'Install the artist publishing migration, then refresh.':error.message)
     return data
   }
   function reset(){
@@ -133,21 +146,54 @@ export function createPublisher(host){
     dialog.replaceChildren()
     host.replaceChildren()
     host.hidden=true
-    draft=previous=snapshot=client=org=screen=null
+    draft=previous=snapshot=client=org=screen=owner=lastContext=selectedSite=null
     dirty=busy=false
+    artistFilter=''
+  }
+  function siteList(){
+    if(legacy) return ''
+    const sites=snapshot.websites.map((w,i)=>{
+      if(w.host==='music.oathboundband.com' || (!platform&&!w.host)) return ''
+      return `<article class="ob-line"><div><strong>${esc(w.name)}</strong>
+        <p>${esc(w.host||'No music domain')} · ${esc(w.status)}</p>
+        <p>${esc(w.artists.map(artistName).join(', '))}</p></div>
+        <div class="actions">${w.host&&platform?button('package:'+i,'Download site ZIP'):''}${button('website:'+i,w.host?'Edit music site':'Connect music site')}</div></article>`
+    }).join('')
+    return `<h3>Music websites · ${esc(owner.name)}</h3>
+      <p>Choose a registered website for each dedicated music domain. DNS and hosting are separate.</p>
+      ${sites||'<p>No additional websites. Use New website to register one.</p>'}`
+  }
+  function schedule(r,d){
+    return !d || d.inherit?r:{...r,announce_at:d.announce_at,release_at:d.release_at}
+  }
+  function labels(r){
+    if(legacy) return `<span class="ob-phase">${phase(r)}</span> ${r.enabled?`<a href="${music+r.code}/" target="_blank" rel="noopener">View site ↗</a>`:''}`
+    return r.destinations.map(d=>{
+      const w=website(d.website_id)
+      const status=!w?.artists.includes(r.artist_id)?'Unlinked':w.status!=='active'?w.status:
+        d.status==='approved'?phase(schedule(r,d)):d.status
+      const label=esc((w?.host||'Unavailable')+' · '+status)
+      return ['Released','Announced','Unlisted'].includes(status)?
+        `<a href="https://${esc(w.host)}/${r.code}/" target="_blank" rel="noopener">${label} ↗</a>`:
+        `<span class="ob-phase">${label}</span>`
+    }).join(' ')||'No destinations'
   }
   function list(message=''){
+    const both=snapshot.sites && platform?`<div class="ob-line"><div><h2>Oathbound</h2><p>Tour and music navigation, branding and footer</p></div>
+        ${button('settings','Edit both sites')}</div>`:''
     if(screen==='websites'){
-      host.innerHTML=`<div class="ob-line"><div><h2>Oathbound</h2><p>Tour and music navigation, branding and footer</p></div>
-        ${button('settings','Edit both sites')}</div>`
+      host.innerHTML=both+siteList()
     }else{
-      host.innerHTML=`<div class="ob-line"><h2>Oathbound · Releases</h2>${button('new','New release','class="primary"')}</div>
-        ${snapshot.releases.map((r,i)=>`<article class="ob-line">
-          <div><strong>${esc(r.code)} · ${esc(r.title||'Untitled')}</strong>
-          <p>${esc(r.kind)} · ${r.tracks.length} tracks · ${r.release_at?esc(new Date(r.release_at).toLocaleString()):'No release date'}</p></div>
-          <div class="actions"><span class="ob-phase">${phase(r)}</span>
-          ${['Released','Announced','Unlisted'].includes(phase(r))?`<a href="${music+r.code}/" target="_blank" rel="noopener">View site ↗</a>`:''}
-          ${button('edit:'+i,'Edit '+r.code)}</div></article>`).join('')||'<p>No releases yet.</p>'}`
+      host.innerHTML=`<div class="ob-line"><h2>${esc(owner.name)} · Music</h2>
+        ${legacy?'':`<label>Artist <select data-filter-artist>${options(snapshot.artists,artistFilter,'All artists')}</select></label>`}
+        ${button('new','New release','class="primary"')}</div>
+        ${!legacy&&!snapshot.artists.length?'<p>Assign an artist to this client in Artists before creating releases.</p>':''}
+        ${snapshot.releases.map((r,i)=>artistFilter && r.artist_id!==artistFilter?'':`<article class="ob-line">
+          <div><strong>${legacy?'':esc(artistName(r.artist_id))+' · '}${esc(r.code)} · ${esc(r.title||'Untitled')}</strong>
+          <p>${esc(r.kind)} · ${r.tracks.length} tracks · ${r.release_at?esc(new Date(r.release_at).toLocaleString()):'No default release date'}</p>
+          <div class="actions">${labels(r)}</div></div>
+          ${!canPublish && r.destinations?.some(d=>d.status==='approved')?'Publisher managed':button('edit:'+i,'Edit '+r.code)}</article>`).join('')||'<p>No releases yet.</p>'}
+          ${!platform&&canPublish?siteList():''}`
     }
     if(message){
       const p=document.createElement('p')
@@ -156,40 +202,78 @@ export function createPublisher(host){
       host.prepend(p)
     }
   }
+  host.addEventListener('change',e=>{
+    if(e.target.matches('[data-filter-artist]')){artistFilter=e.target.value;list()}
+  })
   async function show(state,force=false){
-    const owner=state.data?.organizations.find(o=>o.slug==='oathbound'&&o.status==='active')
-    const musicPage=state.screen==='music'
-    if(!state.platformAdmin || (!musicPage && state.screen!=='websites')) return reset()
-    if(!owner || (state.scope && state.scope!==owner.id)){
+    if(!['music','websites'].includes(state.screen) || (!state.platformAdmin&&!state.member)) return reset()
+    const chosen=state.member || state.data?.organizations.find(o=>o.status==='active'&&(state.scope?o.id===state.scope:o.slug==='oathbound'))
+    if(!chosen){
       reset()
-      host.hidden=!musicPage
-      host.textContent='Choose Oathbound in the Client menu to manage its music.'
+      host.hidden=false
+      host.textContent='Choose an active client to manage music.'
       return
     }
-    if(!force && client===state.client && org===owner.id && screen===state.screen) return
+    if(!force && client===state.client && org===chosen.id && screen===state.screen) return
     reset()
     const token=version
+    lastContext=state
+    owner=chosen
+    platform=!!state.platformAdmin
+    canPublish=platform||['owner','admin'].includes(chosen.role)
     client=state.client
     org=owner.id
     screen=state.screen
     host.hidden=false
-    host.textContent='Loading Oathbound publishing…'
+    host.textContent='Loading music…'
     try{
       const result=await rpc({operation:'read'})
       if(token!==version) return
       snapshot=result
-      list()
+      legacy=!result.artists
+      list(legacy?'Oathbound is available. Install the multi-artist SQL to connect other artists.':'')
     }catch(e){
       if(token===version) host.innerHTML=`<p role="alert">${esc(e.message)}</p>${button('retry','Try again')}`
     }
   }
+  function assignArtist(key){
+    draft.artist_id=key
+    const numbers=snapshot.releases.filter(r=>r.artist_id===key).map(r=>Number(r.code))
+    draft.code=String(Math.max(0,...numbers)+1).padStart(3,'0')
+    draft.destinations=destinations(key).filter(w=>w.status==='active').map(w=>({
+      website_id:w.id,status:'pending',inherit:true,announce_at:null,release_at:null
+    }))
+  }
   function open(action){
-    sites=action==='settings'
-    previous=sites?snapshot.sites:snapshot.releases[action.split(':')[1]]||null
+    const index=action.split(':')[1]
+    selectedSite=action.startsWith('website:')?snapshot.websites[index]:null
+    sites=!!selectedSite||action==='settings'
+    previous=selectedSite || (sites?snapshot.sites:snapshot.releases[index]||null)
     const next=Number(snapshot.releases[0]?.code||0)+1
-    draft=structuredClone(sites?(previous.tour?previous:defaults):previous||
-      {code:String(next).padStart(3,'0'),kind:'EP',enabled:false,links:{},tracks:[]})
-    if(!sites) draft.links=Object.entries(draft.links).map(([label,url])=>link(label,url))
+    if(selectedSite){
+      const host=selectedSite.host||selectedSite.suggested||''
+      const address='https://'+host+'/'
+      const settings=selectedSite.settings?.music?selectedSite.settings:{
+        music:{...menu([link('Music',address)]),footer:[link('Music',address)]},
+        tagline:'',copyright:'© '+owner.name,credit:defaults.credit,creditUrl:defaults.creditUrl
+      }
+      draft=structuredClone({...settings,host,link_artist:''})
+    }else{
+      draft=structuredClone(sites?(previous.tour?previous:defaults):previous||
+        {code:String(next).padStart(3,'0'),kind:'EP',enabled:false,links:{},tracks:[]})
+    }
+    if(!sites){
+      draft.links=Object.entries(draft.links).map(([label,url])=>link(label,url))
+      if(!legacy){
+        if(!previous){
+          const linked=snapshot.artists.filter(a=>destinations(a.id).length)
+          assignArtist(artistFilter||(linked.length===1?linked[0].id:snapshot.artists.length===1?snapshot.artists[0].id:''))
+        }
+        draft.featured=(draft.featured||[]).join(', ')
+      }
+    }
+    previewSite=''
+
     dirty=busy=false
     stage='released'
     previewAt=''
@@ -197,13 +281,14 @@ export function createPublisher(host){
     dialog.innerHTML=`<header><h2 id="ob-title"></h2>${button('close','Close')}</header>
       <div class="ob-tabs"></div><div class="ob-body"></div>
       <div class="ob-save"><span role="status" aria-live="polite"></span>
-      ${button('save',sites?'Save both sites':'Save release','class="primary"')}</div>`
+      ${button('save',selectedSite?'Save music site':sites?'Save both sites':'Save release','class="primary"')}</div>`
     paint()
     dialog.showModal()
   }
   host.addEventListener('click',e=>{
     const a=e.target.closest('[data-ob]')?.dataset.ob
-    if(a==='retry') document.getElementById('refresh').click()
+    if(a==='retry') void show(lastContext,true)
+    else if(a?.startsWith('package:')) void downloadSite(snapshot.websites[a.split(':')[1]]).catch(e=>list(e.message))
     else if(a && snapshot) open(a)
   })
   function field(path,label,type='text',attrs=''){
@@ -215,6 +300,7 @@ export function createPublisher(host){
     return `<label>${esc(label)}${input}</label>`
   }
   function upload(path,video=false){
+    if(!platform) return '<p>Use an HTTPS media link. Direct uploads require a platform administrator.</p>'
     return `<label>Upload public media<input type="file" data-upload="${path}" accept="image/jpeg,image/png,image/webp${video?',video/mp4,video/webm':''}"></label>`
   }
   const warning='<p class="ob-warning">Uploads are public immediately, even on a draft. Only upload artwork cleared for public access.</p>'
@@ -231,8 +317,62 @@ export function createPublisher(host){
       ${key==='links'?button('remove:links:'+i,'Remove'):moves(key,i,items.length)}</div>`).join('')}
       ${button('add:'+key,'Add link')}`
   }
+  function connection(){
+    return `<h3>${esc(selectedSite.name)}</h3><p>Use a dedicated hostname without https:// or a trailing slash. The website must be active to serve music.</p>
+      ${field('host','Music domain','text',platform?'placeholder="music.artist.com"':'readonly')}
+      <p>Linked artists · ${esc(selectedSite.artists.map(artistName).join(', ')||'None')}</p>
+      ${platform?`<label>Link an additional artist<select data-key="link_artist">${options(snapshot.artists.filter(a=>!selectedSite.artists.includes(a.id)),draft.link_artist,'No new link')}</select></label>
+      <p>Remove associations in Manage records → Website artists. Removing an association stops its releases from appearing here.</p>`:''}
+      <p>Review the Navigation tab before saving. Connecting a domain here does not change DNS.</p>`
+  }
+  function routing(){
+    if(legacy) return ''
+    const choices=destinations(draft.artist_id)
+    const invalid=draft.destinations.filter(d=>!choices.some(w=>w.id===d.website_id))
+    return `<h3>Publish to</h3>
+      <p>Only approved destinations publish when enabled. A website can override the dates below. Pending entries stay private.</p>
+      ${invalid.map(d=>`<p class="ob-warning">This website is no longer linked. ${button('unlink:'+d.website_id,'Remove destination')}</p>`).join('')}
+      ${choices.map(w=>{
+        const i=draft.destinations.findIndex(d=>d.website_id===w.id)
+        const d=draft.destinations[i], key='destinations.'+i+'.'
+        return `<fieldset><legend><label class="checkbox"><input type="checkbox" data-destination="${w.id}" ${d?'checked':''}> ${esc(w.host)} · ${esc(w.status)}</label></legend>
+          ${d?`${field(key+'status','Approval',canPublish?['draft','pending','approved','rejected']:['draft','pending'])}
+          <label class="checkbox"><input type="checkbox" data-key="${key}inherit" ${d.inherit?'checked':''}> Use default release dates</label>
+          ${d.inherit?'':`<div class="ob-grid">${field(key+'announce_at','Site announcement','datetime-local')}${field(key+'release_at','Site release','datetime-local')}</div>`}`:''}</fieldset>`
+      }).join('')||'<p class="ob-warning">Choose the artist and connect a music website in Websites. You can save a draft without a destination.</p>'}`
+  }
+  function artistFields(){
+    if(legacy) return ''
+    return `<div class="ob-grid"><label>Primary artist<select data-artist ${previous?'disabled':''}>${options(snapshot.artists,draft.artist_id,'Select artist')}</select></label>
+      ${field('featured','Featured artists · comma separated','text','placeholder="Guest artist, Second guest"')}</div>
+      <label>Add featured credit<select data-credit>${options(snapshot.artists.filter(a=>a.id!==draft.artist_id),'','Choose an artist or type a guest name above')}</select></label>
+      <p>Primary artist and number are permanent. Guest credits do not grant publishing rights. Choose destinations in Publishing.</p>`
+  }
+  function previewChoices(){
+    if(!draft.destinations?.length) return ''
+    return `<label>Schedule to preview<select data-preview-site>${options(draft.destinations.map(d=>({id:d.website_id,name:website(d.website_id)?.host||'Unlinked'})),previewSite,'Default dates')}</select></label>`
+  }
+  function prepare(){
+    if(selectedSite){
+      const {host,link_artist,...settings}=draft
+      if(!/^[a-z0-9.-]+\.[a-z]{2,63}$/.test(host)) throw Error('Enter just the lowercase hostname.')
+      const checked=normalize(settings,true)
+      return {host,website_id:selectedSite.id,link_artist:link_artist||null,settings:checked}
+    }
+    const data=normalize(draft,sites)
+    if(sites||legacy) return data
+    if(!data.artist_id) throw Error('Select the primary artist on Release.')
+    data.featured=(data.featured||'').split(',').map(v=>v.trim()).filter(Boolean)
+    if(data.enabled&&!data.destinations.length) throw Error('Choose at least one destination or disable publication to keep a draft.')
+    for(const d of data.destinations){
+      if(d.inherit){ d.announce_at=null;d.release_at=null }
+      if(!canPublish&&d.status==='rejected') d.status='pending'
+    }
+    return data
+  }
   function siteForm(){
-    if(tab===2) return `<h3>Shown on both websites</h3>${field('copyright','Copyright line')}${field('tagline','Tagline')}
+    if(selectedSite&&tab===0) return connection()
+    if(tab===2) return `<h3>${selectedSite?"Music website footer":"Shown on both websites"}</h3>${field('copyright','Copyright line')}${field('tagline','Tagline')}
       ${field('credit','Powered by · name (clear to hide)')}${field('creditUrl','Credit address','url')}`
     const k=tab?'music':'tour'
     return `<p>Changes go live on save. Blank media and color fields use the site defaults. ${tab?'':'Active tour campaigns take priority over default branding.'}</p>
@@ -241,10 +381,10 @@ export function createPublisher(host){
       ${field(k+'.logo','Logo URL','url')}${upload(k+'.logo')}
       ${field(k+'.background','Background URL','url')}${upload(k+'.background',true)}
       ${field(k+'.backgroundType','Background format',['image','video'])}${field(k+'.accent','Accent color','text','placeholder="#ffffff"')}</div>
-      ${button('copy:'+k,'Copy footer links to '+(tab?'Tour':'Music'))}`
+      ${selectedSite?'':button('copy:'+k,'Copy footer links to '+(tab?'Tour':'Music'))}`
   }
   function musicForm(){
-    if(tab===0) return `<div class="ob-grid">
+    if(tab===0) return `${artistFields()}<div class="ob-grid">
       ${field('code','Number · permanent','text',previous?'readonly':'maxlength="3" inputmode="numeric"')}
       ${field('kind','Format',['EP','Album','Single','Live','Compilation'])}
       ${field('title','Release title')}${field('slug','Page name','text','placeholder="until-its-gone"')}
@@ -263,13 +403,13 @@ export function createPublisher(host){
         ${field('tracks.'+i+'.youtube','YouTube link or ID')}
         <div class="ob-grid">${field('tracks.'+i+'.video_type','Video label','text','placeholder="Official music video"')}
         ${field('tracks.'+i+'.video_at','Premiere','datetime-local')}</div></fieldset>`).join('')}`
-    if(tab===3) return `<label class="checkbox"><input type="checkbox" data-key="enabled" ${draft.enabled?'checked':''}> Enable publication and scheduled changes</label>
+    if(tab===3) return `<label class="checkbox"><input type="checkbox" data-key="enabled" ${draft.enabled?'checked':''}> Enable publication and scheduled changes</label>${routing()}
       <p>Unchecked keeps the entire release private. The numbered URL is guessable. Leave the teaser empty to keep it unavailable until announcement.</p>
       ${field('teaser','Unlisted message','area')}${zone}
       <div class="ob-grid">${field('announce_at','Announcement','datetime-local')}${field('release_at','Full release','datetime-local')}</div>
       ${field('announcement','Announcement message','area')}${field('presave','Pre-save URL','url')}
       <p>Leave announcement blank to go straight to release. Save with both dates empty for a teaser only.</p>`
-    return `<div class="ob-grid"><label>Preview stage<select data-stage>
+    return `${previewChoices()}<div class="ob-grid"><label>Preview stage<select data-stage>
       ${['teaser','announced','released'].map(s=>`<option ${stage===s?'selected':''}>${s}</option>`).join('')}
       </select></label><label>Simulate videos at local time<input type="datetime-local" data-at value="${esc(previewAt)}"></label></div>
       <p>Unsaved content preview. The selected stage overrides the schedule. Videos appear as links. ${!draft.release_at?'Today stands in for the missing release date.':''}</p>
@@ -278,7 +418,8 @@ export function createPublisher(host){
   function preview(){
     const target=id('.ob-preview')
     try{
-      const r=structuredClone(draft)
+      const r=structuredClone(schedule(draft,draft.destinations?.find(d=>d.website_id===previewSite)))
+      if(!legacy){r.artist=artistName(r.artist_id)==='Oathbound'?null:artistName(r.artist_id);r.featured=(r.featured||'').split(',').map(n=>n.trim()).filter(Boolean)}
       r.links=Object.fromEntries(r.links.map(l=>[l.label,l.url]))
       for(const t of r.tracks) t.youtube=videoId(t.youtube)
       const time=Date.parse(previewAt || (stage==='released'?r.release_at:r.announce_at)) || Date.now()
@@ -290,7 +431,7 @@ export function createPublisher(host){
         if(a.getAttribute('href').startsWith('#')){
           a.onclick=e=>{e.preventDefault();root.getElementById(a.hash.slice(1))?.scrollIntoView()}
         }else{
-          if(a.getAttribute('href')==='/') a.href=music
+          if(a.getAttribute('href')==='/') a.href=legacy?music:('https://'+(website(previewSite||draft.destinations?.[0]?.website_id)?.host||location.hostname)+'/')
           a.target='_blank'
           a.rel='noopener noreferrer'
         }
@@ -301,8 +442,8 @@ export function createPublisher(host){
     }
   }
   function paint(){
-    const tabs=sites?siteTabs:releaseTabs
-    id('#ob-title').textContent=sites?'Oathbound · Websites':'Oathbound / '+(draft.code||'New release')
+    const tabs=selectedSite?['Connection','Navigation','Footer text']:sites?siteTabs:releaseTabs
+    id('#ob-title').textContent=sites?owner.name+' · Websites':owner.name+' / '+(draft.code||'New release')
     id('.ob-tabs').innerHTML=tabs.map((name,i)=>button('tab:'+i,name,'aria-pressed="'+(tab===i)+'"')).join('')
     id('.ob-body').innerHTML=sites?siteForm():musicForm()
     id('.ob-body').scrollTop=0
@@ -326,17 +467,34 @@ export function createPublisher(host){
   })
   dialog.addEventListener('input',e=>{
     const el=e.target,key=el.dataset.key
-    if(!key || busy) return
+    if(busy) return
+    if(el.hasAttribute('data-credit') && el.value){
+      const names=(draft.featured||'').split(',').map(n=>n.trim()).filter(Boolean)
+      draft.featured=[...new Set([...names,artistName(el.value)])].join(', ')
+      dirty=true;paint();notice('Unsaved changes');return
+    }
+    if(el.hasAttribute('data-artist')){assignArtist(el.value);dirty=true;paint();notice('Check the suggested destinations in Publishing.');return}
+    if(el.dataset.destination){
+      draft.destinations=draft.destinations.filter(d=>d.website_id!==el.dataset.destination)
+      if(el.checked) draft.destinations.push({website_id:el.dataset.destination,status:'pending',inherit:true})
+      dirty=true;paint();notice('Unsaved destinations');return
+    }
+    if(!key) return
     let value=el.value
     if(el.type==='checkbox') value=el.checked
     else if(el.type==='datetime-local') value=value?new Date(value).toISOString():null
     else if(!sites && !key.startsWith('links.') && value==='') value=null
     set(draft,key,value)
+    if(key.endsWith('.inherit')) paint()
+    if(key==='host' && !previous.host){
+      for(const group of [draft.music.header,draft.music.footer]) if(group.length===1 && group[0].label==='Music') group[0].url='https://'+value+'/'
+    }
     dirty=true
     notice('Unsaved changes')
   })
   dialog.addEventListener('change',async e=>{
     const el=e.target,key=el.dataset.upload
+    if(el.hasAttribute('data-preview-site')){previewSite=el.value;preview();return}
     if(el.hasAttribute('data-stage')){stage=el.value;preview();return}
     if(el.hasAttribute('data-at')){previewAt=el.value;preview();return}
     if(!key || busy || !el.files?.length) return
@@ -350,8 +508,8 @@ export function createPublisher(host){
     lock(true)
     notice('Uploading…')
     try{
-      const bucket=client.storage.from('oathbound-campaigns')
-      const path='art/'+crypto.randomUUID()+'.'+formats[file.type]
+      const bucket=client.storage.from(owner.slug==='oathbound'?'oathbound-campaigns':'tvtt-artist-public')
+      const path=(owner.slug==='oathbound'?'art':org)+'/'+crypto.randomUUID()+'.'+formats[file.type]
       const {error}=await bucket.upload(path,file,{contentType:file.type,upsert:false})
       if(token!==version) return
       if(error) throw error
@@ -367,21 +525,21 @@ export function createPublisher(host){
     const token=version
     try{
       for(const input of dialog.querySelectorAll('input[data-key]')) if(!input.reportValidity()) return
-      const data=normalize(draft,sites)
-      if(sites && !confirm('Publish the navigation, branding and footer settings for both sites now?')) return
+      const data=prepare()
+      if(sites && !confirm(selectedSite?'Save this website and publish its settings?':'Publish the navigation, branding and footer settings for both sites now?')) return
       if(!sites && (previous?.enabled || data.enabled) &&
-        !confirm('Save '+data.code+' as '+phase(data)+'? Public changes take effect on the next page load.')) return
+        !confirm('Save '+data.code+'? '+(data.destinations?.map(d=>(website(d.website_id)?.host||'')+' · '+(d.status==='approved'?phase(schedule(data,d)):d.status)).join(' / ')||phase(data))+' Changes to approved pages apply on the next load.')) return
       lock(true)
       notice('Saving…')
-      const result=await rpc({operation:sites?'sites':'release',draft:data,previous})
+      const result=await rpc({operation:selectedSite?'website':sites?'sites':'release',draft:data,previous})
       if(token!==version) return
       snapshot=result
       dirty=false
       lock(false)
       close()
-      list(sites?'Both websites saved.':data.code+' saved · '+phase(data))
+      list(selectedSite?'Music site saved.':sites?'Both websites saved.':data.code+' saved.')
     }catch(e){
-      if(token===version) notice(e.code==='23505'?'This page name is already taken.':e.message)
+      if(token===version) notice(e.code==='23505'?'This domain, artist number or page name is already taken.':e.message)
     }finally{if(token===version) lock(false)}
   }
   dialog.addEventListener('click',e=>{
@@ -392,7 +550,8 @@ export function createPublisher(host){
     if(op==='save') return void save()
     if(op==='tab'){tab=Number(key);paint();return}
     const rows=get(draft,key)
-    if(op==='copy'){
+    if(op==='unlink'){draft.destinations=draft.destinations.filter(d=>d.website_id!==key)}
+    else if(op==='copy'){
       if(!confirm('Replace the other site’s footer links with these?')) return
       draft[key==='music'?'tour':'music'].footer=structuredClone(rows.footer)
     }else if(op==='add') rows.push(key==='tracks'?{title:'',video_type:'Official music video'}:link('',''))

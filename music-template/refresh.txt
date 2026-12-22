@@ -1,0 +1,33 @@
+name: Refresh music pages
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: '12,42 * * * *'
+permissions:
+  contents: write
+  pages: write
+concurrency: music-catalog
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - run: node build.mjs
+      - name: Publish changed paths and metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git add -- index.html 404.html sitemap.xml ':(glob)*/index.html'
+          if ! git diff --cached --quiet; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m "Refresh released music pages"
+            git push origin HEAD:main
+          elif [ "$GITHUB_EVENT_NAME" != workflow_dispatch ]; then
+            exit 0
+          fi
+          gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds"

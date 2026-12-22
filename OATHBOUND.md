@@ -1,3 +1,5 @@
+> For current installations, use [Artist publishing](ARTIST-PUBLISHING.md). The instructions below describe the original Oathbound-only setup.
+
 # Oathbound publishing in Control Room
 
 ## One-time setup

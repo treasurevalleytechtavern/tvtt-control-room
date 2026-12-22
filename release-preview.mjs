@@ -4,7 +4,7 @@ const escape = value => String(value ?? '').replaceAll('&','&amp;').replaceAll('
 const url = value => /^https:\/\//i.test(value) || /^\/assets\/[\w.-]+$/.test(value) ? escape(value) : ''
 const date = r => new Date(r.date+'T12:00Z').toLocaleDateString('en-US',
   {month:'long',day:'numeric',year:'numeric',timeZone:'UTC'})
-const label = r => `<p class="tag">OB / ${escape(r.code)} &nbsp; · &nbsp; ${escape(r.kind)} &nbsp; · &nbsp; ${r.phase==='announced'?'Out ':''}<time datetime="${escape(r.releaseAt)}">${date(r)}</time></p>`
+const label = r => `<p class="tag">${r.artist?escape(r.artist):"OB"} / ${escape(r.code)} &nbsp; · &nbsp; ${escape(r.kind)} &nbsp; · &nbsp; ${r.phase==='announced'?'Out ':''}<time datetime="${escape(r.releaseAt)}">${date(r)}</time></p>`
 const cover = r => url(r.cover) ? `<img class="art" src="${url(r.cover)}" alt="${escape(r.title)} cover">` : `<div class="art placeholder">${escape(r.code)}</div>`
 function track(t) {
   const head = `<span class="number">${String(t.position).padStart(2,'0')}</span>
@@ -23,6 +23,7 @@ export function release(r) {
   const videos = r.tracks.filter(t=>t.youtube)
   return `<a class="back" href="/">← Discography</a>
     <section class="hero">${cover(r)}<div>${label(r)}<h1>${escape(r.title)}</h1>
+    ${r.featured?.length?`<p class="tag">Featuring ${escape(r.featured.join(", "))}</p>`:""}
     <p>${escape(r.message)}</p><div class="links">${Object.entries(r.links).map(([name,href])=>
       url(href) ? `<a href="${url(href)}">${escape(name)} ↗</a>` : '').join('')}</div>
     ${videos.length?'<a class="jump" href="#videos">Music videos ↓</a>':''}</div></section>
