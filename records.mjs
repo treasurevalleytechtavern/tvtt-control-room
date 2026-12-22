@@ -1,3 +1,4 @@
+import { mountCampaign } from './campaign.mjs';
 import { recordTypes } from './record-fields.mjs';
 import { mountArtistDirectory, mountVenueDirectory } from './artist-directory.mjs';
 import { compareArtistNames } from './artist-sort-v1.mjs';
@@ -163,6 +164,7 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
   let entryPoint = {};
   let requested = null;
   let recordImagery;
+  let campaignOwner;
 
   const current = () => recordTypes[table];
   const isDetachable = () => canDetach() && Object.hasOwn(relationshipKeys, table);
@@ -174,6 +176,10 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
     if (field.type === 'enum') return label(value);
     if (field.type === 'boolean') return value ? 'Yes' : 'No';
     if (field.type === 'datetime') return new Date(value).toLocaleString();
+    if (table === 'tours' && field.key === 'theme_settings' && value.oathboundCampaign) {
+      const campaign = value.oathboundCampaign;
+      return campaign.enabled ? [campaign.theme, localValue(campaign.startsAt), localValue(campaign.endsAt), 'Priority ' + campaign.priority].join(' · ') : 'Website takeover off';
+    }
     if (field.type === 'json') return JSON.stringify(value, null, 2);
     return String(value);
   }
@@ -270,6 +276,7 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
       const client = getClient();
       const relationTypes = [...new Set(meta.fields.filter(field => field.type === 'relation').map(field => field.ref))];
       const genreHierarchy = new Map();
+      let tourOwner;
       const rowFilter = context || (entry.mode === 'edit' && target?.id ? { key: 'id', value: target.id } : null);
       const [loaded, choices] = await Promise.all([
         entry.mode === 'new' ? [] : fetchRows(client, table, selectFields(meta), rowFilter, meta.primary),
@@ -278,9 +285,12 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
           const cols = name === 'event_publications' ? ['id', 'website:websites(name)', 'event:events(name)']
             : def.title === 'display_name' ? ['id', 'display_name'] :
             [...new Set(['id', def.title, ...(name === 'events' ? ['event_date'] : [])])];
+          const loadCampaignOwner = next === 'tours' && name === 'organizations';
+          if (loadCampaignOwner) cols.push('slug');
           const loadParents = next === 'genres' && name === 'genres';
           if (loadParents) cols.push('parent_genre_id');
           const options = await fetchRows(client, name, cols.join(','), null, ['id']);
+          if (loadCampaignOwner) tourOwner = options.find(row => row.slug === 'oathbound')?.id;
           if (loadParents) for (const row of options) genreHierarchy.set(row.id, row.parent_genre_id);
           return [name, new Map(options.map(row => [row.id, (name === 'event_publications'
             ? [row.event?.name, row.website?.name || 'Website publication']
@@ -291,6 +301,7 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
       if (token !== version) return;
       rows = loaded;
       references = new Map(choices);
+      campaignOwner = tourOwner;
       genreParents = genreHierarchy;
       if (entry.mode === 'new') {
         openForm(null, false, entry.initialValues);
@@ -562,6 +573,7 @@ export function createRecordsWorkspace(root, { getClient, getScope, canDetach, o
         });
       });
     }
+    if (table === 'tours') mountCampaign(form, getClient(), campaignOwner, duplicate, () => { dirty = true; });
     const initial = new FormData(form);
     if (entryPoint.researchDraft) {
       for (const [key, value] of Object.entries(initialValues)) {
