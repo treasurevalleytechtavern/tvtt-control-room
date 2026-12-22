@@ -1,3 +1,4 @@
+import { createPublisher } from './oathbound.mjs';
 import { connect, isAdministrator, readWorkspace, readAccountMemberships, saveTicketLink, attachEventAsset,
   supportsRelationshipDetach, detachRecordRelationship, relationshipKeys, registerPrivateAsset, assetStoragePreview,
   eventUploadExtensions, mediaPublicUrl, saveMediaRelease, saveMediaStatus } from './core.mjs';
@@ -18,6 +19,7 @@ import { createResearchWorkbench } from './research-workbench.mjs';
 import { buildRecordExport, downloadRecordExport, exportableTables } from './record-export.mjs';
 
 const $ = id => document.getElementById(id);
+const publisher = createPublisher($('ob-publishing'));
 const escapes = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 const escape = value => String(value ?? '').replace(/[&<>"']/g, character => escapes[character]);
 const join = (...values) => values.filter(Boolean).join(' · ');
@@ -162,6 +164,7 @@ const eventRelationships = {
 };
 
 const screenInfo = {
+  music: ['Music', 'Manage releases, track lists, videos and publication schedules.'],
   dashboard: ['Dashboard', 'Booking, promotion, and publishing queues.'],
   submissions: ['Submissions', 'Client drafts, proposed changes, and website approvals.'],
   events: ['Events', 'Booking status, lineups, tickets, and website destinations.'],
@@ -406,6 +409,7 @@ function clearWorkspace() {
   unifiedEditor.reset();
   state.request?.abort();
   state.request = null;
+  publisher.reset();
   state.data = null;
   state.administratorStatus = 'checking';
   state.memberships = null;
@@ -1390,7 +1394,9 @@ function render() {
   const managing = state.screen === 'records';
   const managingAccess = state.screen === 'access';
   const reviewing = state.screen === 'submissions';
+  void publisher.show(state);
   const researching = state.screen === 'research';
+  const editingMusic = state.screen === 'music';
   $('research-workbench').hidden = !researching;
   $('admin-submissions').hidden = !reviewing;
   $('client').disabled = !state.data || managing || managingAccess;
@@ -1401,19 +1407,19 @@ function render() {
   if (managing && state.returnScreen) {
     $('back-to-screen').textContent = state.returnEvent ? 'Back to event' : `Back to ${screenInfo[state.returnScreen][0]}`;
   }
-  $('controls').hidden = !state.data || state.screen === 'dashboard' || managing || managingAccess || reviewing || researching;
+  $('controls').hidden = !state.data || state.screen === 'dashboard' || managing || managingAccess || reviewing || researching || editingMusic;
   if (state.csvList && (state.csvList.table !== state.screen || state.csvList.clientId !== state.scope)) resetCsvExport();
   state.csvList = null;
   $('export-list').hidden = !state.platformAdmin || !exportableTables.has(state.screen);
   $('records').hidden = !managing;
-  $('results').hidden = managing || managingAccess || reviewing || researching;
+  $('results').hidden = managing || managingAccess || reviewing || researching || editingMusic;
   $('access-management').hidden = !managingAccess;
   $('past-label').hidden = $('cancelled-label').hidden = state.screen !== 'events';
   $('past-items-label').hidden = state.screen === 'events' || !datedScreens[state.screen];
   $('past-items-caption').textContent = state.screen === 'media' ? 'Include past and archived items' : 'Include past items';
   $('inactive-sites-label').hidden = state.screen !== 'websites';
   $('venue-region-label').hidden = $('venue-local-label').hidden = state.screen !== 'venues';
-  if (!state.data || managing || managingAccess || reviewing || researching) return;
+  if (!state.data || managing || managingAccess || reviewing || researching || editingMusic) return;
   const scope = inClientScope(state.data, state.scope);
   $('results').innerHTML = state.screen === 'dashboard' ? renderDashboard(scope) : renderList(scope);
   if (state.screen === 'media') {
@@ -2405,6 +2411,8 @@ $('edit-display-name').addEventListener('cancel', event => {
   if (!$('cancel-display-name').disabled) closeDisplayNameEditor();
 });
 $('refresh').addEventListener('click', () => {
+  if (state.screen === 'music' || state.screen === 'websites') void publisher.show(state, true);
+  if (state.screen === 'music') return;
   if (state.screen === 'records') void records.reload();
   else if (state.screen === 'access') void loadAccessDirectory();
   else if (state.screen === 'submissions') void clientWorkspace.loadAdmin(state.scope);
