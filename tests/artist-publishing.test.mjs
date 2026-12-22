@@ -35,7 +35,17 @@ await file(path+'/catalog.sql')
 await file('supabase/migrations/20261222000100_oathbound_publishing.sql')
 await db.exec("insert into oathbound_music.releases(code,teaser,title,enabled) values('003','Secret link','Private title',true)")
 await file(migration)
+const guard='supabase/migrations/20261222000300_music_artist_eligibility.sql'
+await file(guard)
+await file(guard)
+// A lineup artist shares the client's directory and even its tour site, but not its music site.
+await db.exec(`insert into public.artists values ('${uid(12)}','${uid(1)}','Support act');
+insert into public.websites(id,organization_id,name,status) values ('${uid(33)}','${uid(1)}','Tour','active');
+insert into public.website_artists values ('${uid(33)}','${uid(12)}')`)
 await db.exec('set role authenticated')
+const supportDraft={artist_id:uid(12),code:'001',title:'Tour guest',kind:'EP',enabled:false,
+  featured:[],tracks:[],links:{},destinations:[]}
+await assert.rejects(editor(1,'release',supportDraft),/Link the primary artist/)
 const first=await editor()
 assert.equal(first.releases.length,3)
 assert.equal((await feed(ob,'until-its-gone'))[0].tracks.length,5)

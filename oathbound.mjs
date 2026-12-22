@@ -129,6 +129,8 @@ export function createPublisher(host){
   const artistName=key=>snapshot.artists?.find(a=>a.id===key)?.name||'Unassigned'
   const website=key=>snapshot.websites?.find(w=>w.id===key)
   const destinations=artist=>snapshot.websites?.filter(w=>w.host && w.artists.includes(artist))||[]
+  // Directory membership alone includes tour guests. Only a music site link qualifies a primary.
+  const primaryArtists=()=>snapshot.artists.filter(a=>destinations(a.id).length)
   const rpc=async args=>{
     const params={client_id:org,...args}
     const db=client
@@ -184,10 +186,12 @@ export function createPublisher(host){
     if(screen==='websites'){
       host.innerHTML=both+siteList()
     }else{
-      host.innerHTML=`<div class="ob-line"><h2>${esc(owner.name)} · Music</h2>
-        ${legacy?'':`<label>Artist <select data-filter-artist>${options(snapshot.artists,artistFilter,'All artists')}</select></label>`}
-        ${button('new','New release','class="primary"')}</div>
-        ${!legacy&&!snapshot.artists.length?'<p>Assign an artist to this client in Artists before creating releases.</p>':''}
+      const artists=legacy?[]:primaryArtists()
+      if(!artists.some(a=>a.id===artistFilter)) artistFilter=''
+      host.innerHTML=`<div class="ob-line"><h2>${esc(artistFilter?artistName(artistFilter):owner.name)} · Music</h2>
+        ${!artists.length?'':`<label>Artist <select data-filter-artist>${options(artists,artistFilter,'All music artists')}</select></label>`}
+        ${legacy||artists.length?button('new','New release','class="primary"'):''}</div>
+        ${!legacy&&!artists.length?'<p>No artists are linked to a music website for this client. A platform administrator can link one under Websites.</p>':''}
         ${snapshot.releases.map((r,i)=>artistFilter && r.artist_id!==artistFilter?'':`<article class="ob-line">
           <div><strong>${legacy?'':esc(artistName(r.artist_id))+' · '}${esc(r.code)} · ${esc(r.title||'Untitled')}</strong>
           <p>${esc(r.kind)} · ${r.tracks.length} tracks · ${r.release_at?esc(new Date(r.release_at).toLocaleString()):'No default release date'}</p>
@@ -207,11 +211,11 @@ export function createPublisher(host){
   })
   async function show(state,force=false){
     if(!['music','websites'].includes(state.screen) || (!state.platformAdmin&&!state.member)) return reset()
-    const chosen=state.member || state.data?.organizations.find(o=>o.status==='active'&&(state.scope?o.id===state.scope:o.slug==='oathbound'))
+    const chosen=state.member || state.data?.organizations.find(o=>o.status==='active'&&o.id===state.scope)
     if(!chosen){
       reset()
       host.hidden=false
-      host.textContent='Choose an active client to manage music.'
+      host.textContent='Select a client in the sidebar to manage music and website settings.'
       return
     }
     if(!force && client===state.client && org===chosen.id && screen===state.screen) return
@@ -266,8 +270,9 @@ export function createPublisher(host){
       draft.links=Object.entries(draft.links).map(([label,url])=>link(label,url))
       if(!legacy){
         if(!previous){
-          const linked=snapshot.artists.filter(a=>destinations(a.id).length)
-          assignArtist(artistFilter||(linked.length===1?linked[0].id:snapshot.artists.length===1?snapshot.artists[0].id:''))
+          const linked=primaryArtists()
+          if(!linked.length) return
+          assignArtist(artistFilter||(linked.length===1?linked[0].id:''))
         }
         draft.featured=(draft.featured||[]).join(', ')
       }
@@ -343,7 +348,8 @@ export function createPublisher(host){
   }
   function artistFields(){
     if(legacy) return ''
-    return `<div class="ob-grid"><label>Primary artist<select data-artist ${previous?'disabled':''}>${options(snapshot.artists,draft.artist_id,'Select artist')}</select></label>
+    const choices=previous?[{id:previous.artist_id,name:artistName(previous.artist_id)}]:primaryArtists()
+    return `<div class="ob-grid"><label>Primary artist<select data-artist ${previous?'disabled':''}>${options(choices,draft.artist_id,'Select artist')}</select></label>
       ${field('featured','Featured artists · comma separated','text','placeholder="Guest artist, Second guest"')}</div>
       <label>Add featured credit<select data-credit>${options(snapshot.artists.filter(a=>a.id!==draft.artist_id),'','Choose an artist or type a guest name above')}</select></label>
       <p>Primary artist and number are permanent. Guest credits do not grant publishing rights. Choose destinations in Publishing.</p>`
@@ -361,7 +367,7 @@ export function createPublisher(host){
     }
     const data=normalize(draft,sites)
     if(sites||legacy) return data
-    if(!data.artist_id) throw Error('Select the primary artist on Release.')
+    if(!data.artist_id || (!previous&&!destinations(data.artist_id).length)) throw Error('Select an artist linked to a music website on Release.')
     data.featured=(data.featured||'').split(',').map(v=>v.trim()).filter(Boolean)
     if(data.enabled&&!data.destinations.length) throw Error('Choose at least one destination or disable publication to keep a draft.')
     for(const d of data.destinations){
@@ -443,7 +449,7 @@ export function createPublisher(host){
   }
   function paint(){
     const tabs=selectedSite?['Connection','Navigation','Footer text']:sites?siteTabs:releaseTabs
-    id('#ob-title').textContent=sites?owner.name+' · Websites':owner.name+' / '+(draft.code||'New release')
+    id('#ob-title').textContent=sites?owner.name+' · Websites':(draft.artist_id?artistName(draft.artist_id):owner.name)+' / '+(draft.code||'New release')
     id('.ob-tabs').innerHTML=tabs.map((name,i)=>button('tab:'+i,name,'aria-pressed="'+(tab===i)+'"')).join('')
     id('.ob-body').innerHTML=sites?siteForm():musicForm()
     id('.ob-body').scrollTop=0
