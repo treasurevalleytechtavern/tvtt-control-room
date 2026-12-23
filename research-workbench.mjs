@@ -441,7 +441,7 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
     const catalog = eventRelated[field.key];
     const proposal = catalog && Array.isArray(value) ? value.map((match, index) => {
       const id = matchId(match, review, index, assignment.matches);
-      if (id === skipLineupPerformer) return `${match.name} (skipped)`;
+      if (id === skipLineupPerformer) return `${match.name} (removed)`;
       if (id) return catalog.get(id)?.name || directory?.find(row => row.id === id)?.name || match.name;
       return `${match.name} (needs a match)`;
     }).join(' · ') : valueSummary(field, value, finding);
@@ -482,14 +482,18 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
       const proposed = assignment.matches[match.candidate_key];
       const suggestedId = matchId(match, review, index, assignment.matches);
       if (related) {
+        const removed = lineup && suggestedId === skipLineupPerformer;
         const available = [...availableRecords];
         if (proposed && !available.some(row => row.id === proposed.id)) available.push(proposed);
         return `<fieldset class="record-fieldset full-field" data-related-record="${field.key}">
           <legend>${escape(match.name || 'Event venue')}</legend>
+          ${lineup ? `<button type="button" data-remove-performer>${removed ? "Undo removal" : "Remove from lineup"}</button>` : ""}
+          <div data-related-fields ${removed ? "hidden" : ""}>
           ${match.notes ? `<p class="count">${escape(match.notes)}</p>` : ''}
           <div class="event-fields">
             <label>${venue ? 'Core venue' : `Core artist for ${escape(match.name)}`} <select name="match-${index}" data-related-select>
-              ${options([['', venue ? 'Choose a venue' : 'Choose an artist'], ...(lineup ? [[skipLineupPerformer, 'Skip this performer']] : []), ...available.map(relatedOption)], suggestedId)}
+              ${options([['', venue ? 'Choose a venue' : 'Choose an artist'], ...available.map(relatedOption)], suggestedId)}
+              ${lineup ? `<option hidden value="${skipLineupPerformer}" ${removed ? "selected" : ""}>Removed</option>` : ""}
             </select></label>
             <button type="button" data-related-add aria-expanded="false">Add ${entity} to Core</button>
           </div>
@@ -504,6 +508,7 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
             <button type="button" data-related-save>Save ${entity}</button>
           </div>
           <p class="save-status" data-related-status role="status"></p>
+          </div>
         </fieldset>`;
       }
       const choices = directory.filter(row => row.id === suggestedId || row.name.toLowerCase() === match.name.toLowerCase());
@@ -533,7 +538,7 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
             </details>` : ''}
             <label>Review note <textarea rows="2" maxlength="8000" name="note">${escape(review?.note)}</textarea></label>
           </div>
-          ${lineup ? '<p class="count">Choose an existing artist, save a new unlisted artist, or explicitly skip an entry. Apply approved changes to save the lineup with the event.</p>'
+          ${lineup ? '<p class="count">Choose an existing artist, save a new unlisted artist, or remove a recommendation from this lineup. Apply approved changes to save the lineup with the event.</p>'
             : venue ? '<p class="count">Choose an existing venue or save a new unlisted venue. Apply approved changes to save the venue with the show.</p>'
             : field.kind === 'matches' ? '<p class="count">Check the Core match for each proposed relationship. Save any edits to the proposed JSON before selecting a match.</p>' : ''}
           ${field.kind === 'media' ? '<p class="count">Media stays in evidence review. Use the existing media workflow to release files with documented permission.</p>' : ''}
@@ -871,6 +876,20 @@ export function createResearchWorkbench(root, { getContext, onHandoff, onInspect
   });
 
   root.addEventListener('click', event => {
+    const remove = event.target.closest('[data-remove-performer]');
+    if (remove) {
+      if (busy) return;
+      const card = remove.closest('[data-related-record]');
+      const fields = card.querySelector('[data-related-fields]');
+      const picker = card.querySelector('[data-related-select]');
+      const restoring = picker.value === skipLineupPerformer;
+      if (!restoring) remove.dataset.previous = picker.value;
+      picker.value = restoring ? remove.dataset.previous || '' : skipLineupPerformer;
+      fields.hidden = !restoring;
+      remove.textContent = restoring ? 'Remove from lineup' : 'Undo removal';
+      picker.dispatchEvent(new Event('input', { bubbles: true }));
+      return;
+    }
     const addRelated = event.target.closest('[data-related-add]');
     const saveRelated = event.target.closest('[data-related-save]');
     if (addRelated || saveRelated) {
