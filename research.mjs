@@ -76,6 +76,9 @@ export function researchFields(type) {
   return fields;
 }
 
+// Reserve the normal evidence budget plus an individual citation per performer.
+const sourceLimit = key => 15 + (key === 'event_artists' ? matchLimit(key) : 0);
+
 function matchLimit(key) {
   if (key === 'event_artists') return 105;
   return ['venue_id', 'parent_genre_id'].includes(key) ? 1 : 50;
@@ -238,7 +241,7 @@ export function createAssignment({ type, mode, keys, limit, lines, rows, publish
       'Check every record and field for completeness, matching keys, and sources before returning only the JSON results object. Never fill gaps with guesses.',
     ],
     fields: Object.fromEntries(fields.map(field => [field.key, {
-      type: field.kind, instructions: fieldInstruction(field),
+      type: field.kind, instructions: fieldInstruction(field), max_sources: sourceLimit(field.key),
       ...(field.choices && { allowed_values: field.choices }),
       ...(field.ref && { candidate_type: field.ref, max_matches: matchLimit(field.key) }),
     }])),
@@ -351,8 +354,12 @@ function parseGenreParents(parents, sources) {
 }
 
 function parseFinding(finding, field, candidates) {
-  if (!object(finding) || !Object.hasOwn(outcomes, finding.status) || !list(finding.sources, 15)) {
+  if (!object(finding) || !Object.hasOwn(outcomes, finding.status) || !Array.isArray(finding.sources)) {
     throw new Error('Each finding needs a status and a sources array.');
+  }
+  const limit = sourceLimit(field.key);
+  if (finding.sources.length > limit) {
+    throw new Error(`Received ${finding.sources.length} sources. This field accepts up to ${limit}.`);
   }
   const { status } = finding;
   const notes = str(finding.notes);
