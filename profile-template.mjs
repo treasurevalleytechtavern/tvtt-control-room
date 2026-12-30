@@ -181,13 +181,14 @@ export function renderArtistPage(artist) {
   const excerpt = description.length > 160 ? description.slice(0, 157).trimEnd() + '…' : description;
   const image = publicUrl(artist.profile_image_url);
   const links = artistLinks(artist);
+  const isMusicGroup = ['band', 'duo', 'collective'].includes(artist.artist_type);
   const schema = {
     '@context': 'https://schema.org',
-    '@type': artist.artist_type === 'solo_artist' ? 'Person' : artist.artist_type === 'band' || artist.artist_type === 'collective' ? 'MusicGroup' : 'Thing',
+    '@type': artist.artist_type === 'solo_artist' ? 'Person' : isMusicGroup ? 'MusicGroup' : 'Thing',
     name: artist.name, url: canonical, description: excerpt,
     ...(image && { image }),
     ...(links.some(link => link.platform) && { sameAs: links.filter(link => link.platform).map(link => link.url) }),
-    ...(artist.genres?.length && ['band', 'collective'].includes(artist.artist_type) && { genre: artist.genres }),
+    ...(artist.genres?.length && isMusicGroup && { genre: artist.genres }),
   };
   const title = escapeHtml(`${artist.name} | Scene Treasure Valley`);
   return `<!doctype html>

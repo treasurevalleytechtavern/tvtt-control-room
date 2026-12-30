@@ -53,7 +53,7 @@ export const recordTypes = {
     {"key":"legacy_id","type":"text","readOnly":true},
     {"key":"name","type":"text","required":true},
     {"key":"slug","type":"text","required":true,"pattern":"[a-z0-9]+(-[a-z0-9]+)*"},
-    {"key":"artist_type","type":"enum","choices":["band","solo_artist","dj","collective","other","unknown"],"required":true,"default":"unknown","section":"Status and options"},
+    {"key":"artist_type","type":"enum","choices":["band","duo","solo_artist","dj","collective","other","unknown"],"required":true,"default":"unknown","section":"Status and options"},
     {"key":"activity_status","type":"enum","choices":["active","inactive","hiatus","disbanded","unknown"],"required":true,"default":"unknown","section":"Status and options"},
     {"key":"city","type":"text","section":"Location"},
     {"key":"region","type":"text","section":"Location"},
